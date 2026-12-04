@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 from gi.repository import Gio, GLib, GObject
 
-from .integrations.endpoints import HEADERS
+from .constants import HEADERS
 from .integrations import models
 from .media_paths import media_path, unique_path
 

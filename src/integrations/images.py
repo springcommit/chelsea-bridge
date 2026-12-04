@@ -8,7 +8,7 @@ import httpx
 from diskcache import Cache
 from gi.repository import Gdk, GLib, GObject
 
-from .endpoints import HEADERS
+from ..constants import HEADERS
 
 FETCH_CONNECTIONS = 8
 IMAGE_TIMEOUT = 15

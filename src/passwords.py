@@ -2,7 +2,9 @@ import ctypes
 import subprocess
 import sys
 
-SERVICE = 'io.github.riyaniii.Chelsea'
+from .constants import APPLICATION_ID
+
+SERVICE = APPLICATION_ID
 
 if sys.platform == 'linux':
     import gi
