@@ -19,7 +19,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from .constants import APPLICATION_ID, DONATE_URL, NAME, RESOURCE_PATH, WEBSITE
 from .integrations import Images, Jellyfin, Nuvio, Stremio
-from .integrations.jellyfin import has_videos
+from .media_paths import has_videos
 from . import profiles
 from .integrations import LoginFailed
 from .gpu import prefer_nvidia_gpu

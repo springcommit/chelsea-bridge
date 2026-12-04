@@ -2,7 +2,6 @@ import asyncio
 import ctypes
 import json
 import os
-import re
 import secrets
 import shutil
 import signal
@@ -17,16 +16,15 @@ from pathlib import Path
 import httpx
 from gi.repository import Gio, GLib, GObject
 
+from ..media_paths import LIBRARIES, clean_title, library_folders
 from . import models
 from .integration import Integration
-from .nuvio import isVideo
 
 ID_PREFIX = "jellyfin:"
 JELLYFIN = os.environ.get("CHELSEA_JELLYFIN", "/app/lib/jellyfin/jellyfin")
 FFMPEG = os.environ.get("CHELSEA_FFMPEG", "/app/bin/ffmpeg")
 ADMIN_NAME = "chelsea"
 CLIENT = 'MediaBrowser Client="Chelsea", Device="Chelsea", DeviceId="{device}", Version="1.0"'
-LIBRARIES = (("Movies", "movies"), ("Shows", "tvshows"))
 READY_TIMEOUT_S = 120
 STOP_TIMEOUT_S = 10
 SCAN_WAIT_S = 5
@@ -37,7 +35,6 @@ PAGE_SIZE = 50
 SIMILAR_LIMIT = 12
 WATCHED_SHARE = 0.9
 ITEM_FIELDS = "Overview,Genres,ProviderIds,People,Path,DateCreated"
-IMDB_TAG = re.compile(r"\s*\[imdbid-[^\]]*\]")
 MEDIA_TYPES = {"Movie": "movie", "Series": "series"}
 MODEL_CLASSES = {
     "Meta": models.Meta,
@@ -72,10 +69,6 @@ def server_id(item_id: str) -> str:
     return item_id.removeprefix(ID_PREFIX)
 
 
-def clean_name(name: str) -> str:
-    return IMDB_TAG.sub("", name or "").strip()
-
-
 def to_ms(ticks) -> int:
     return int(ticks or 0) // TICKS_PER_MS
 
@@ -101,17 +94,6 @@ def process_options() -> dict:
     if sys.platform == "win32":
         return {"creationflags": subprocess.CREATE_NO_WINDOW}
     return {}
-
-
-def library_folders(download_folder: Path) -> dict:
-    return {name: download_folder / name for name, kind in LIBRARIES}
-
-
-def has_videos(download_folder: Path) -> bool:
-    for folder in library_folders(download_folder).values():
-        if folder.exists() and any(isVideo(path.name) for path in folder.rglob("*")):
-            return True
-    return False
 
 
 class Jellyfin(Integration):
@@ -382,7 +364,7 @@ class Jellyfin(Integration):
         meta.update_data(
             id=chelsea_id(item["Id"]),
             type=meta_type,
-            name=clean_name(item.get("Name")),
+            name=clean_title(item.get("Name")),
             poster=self.imageUrl(item, "Primary"),
             background=self.imageUrl(item, "Backdrop"),
             logo=self.imageUrl(item, "Logo"),

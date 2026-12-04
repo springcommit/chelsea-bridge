@@ -7,7 +7,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from ...components.formats import episode_label
 from ...integrations import models
 from ...integrations.jellyfin import is_jellyfin
-from ...integrations.nuvio import magnetUri
+from ...media_paths import magnet_uri
 from .stream_card import StreamCard
 
 STREAMS_PER_FRAME = 20
@@ -96,7 +96,7 @@ class StreamsView(Adw.Bin):
 
     def stream_link(self, stream: models.Stream) -> str:
         if stream.is_torrent:
-            return magnetUri(stream.info_hash, stream.trackers)
+            return magnet_uri(stream.info_hash, stream.trackers)
         return stream.url or stream.external_url
 
     def on_stream_action(self, name: str, stream: models.Stream):

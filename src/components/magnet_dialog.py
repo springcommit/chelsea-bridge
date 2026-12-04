@@ -3,7 +3,7 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GObject, Gtk
 
-from ..integrations.nuvio import isVideo, magnetUri
+from ..media_paths import is_video, magnet_uri
 from .file_grid import file_icon
 from .link_dialog import play_link
 
@@ -70,7 +70,7 @@ class MagnetDialog(Adw.Dialog):
         try:
             if not self.app.start_engine():
                 raise RuntimeError(engine.error)
-            torrent_id = await engine.addTorrent(magnetUri(link.info_hash, link.trackers, link.name))
+            torrent_id = await engine.addTorrent(magnet_uri(link.info_hash, link.trackers, link.name))
             await engine.waitForMetadata(torrent_id)
             self.files = engine.getFiles(torrent_id)
         except asyncio.CancelledError:
@@ -106,7 +106,7 @@ class MagnetDialog(Adw.Dialog):
     def on_file_activated(self, grid, entry):
         if entry.is_folder:
             self.open_folder(self.folder + (entry.name,))
-        elif isVideo(entry.file.path):
+        elif is_video(entry.file.path):
             self.close()
             play_link(self.link, entry.file)
 

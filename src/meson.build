@@ -30,6 +30,7 @@ chelsea_sources = [
   'downloads.py',
   'languages.py',
   'main.py',
+  'media_paths.py',
   'gpu.py',
   'mpris.py',
   'passwords.py',

@@ -6,6 +6,8 @@ from pathlib import Path
 
 from gi.repository import GLib, GObject
 
+from ..media_paths import is_video, magnet_uri
+
 API_VERSION = 3
 LIBRARY_NAMES = ("libnuvio_engine.so.0", "libnuvio_engine.so", "libnuvio_engine.dylib", "nuvio_engine.dll")
 LIBRARY_ENV = "NUVIO_ENGINE_LIBRARY"
@@ -33,8 +35,6 @@ EVENT_TORRENT_ERROR = 3
 EVENT_STREAM_PREPARED = 4
 EVENT_TORRENT_REMOVED = 5
 EVENT_STREAM_STOPPED = 6
-
-VIDEO_EXTENSIONS = (".mkv", ".mp4", ".avi", ".webm", ".mov", ".m4v", ".ts", ".wmv", ".flv", ".mpg", ".mpeg")
 
 
 class EngineError(Exception):
@@ -234,23 +234,6 @@ def loadLibrary() -> ctypes.CDLL:
 
 def text(value: bytes) -> str:
     return value.decode("utf-8", "replace")
-
-
-def isVideo(path: str) -> bool:
-    return path.lower().endswith(VIDEO_EXTENSIONS)
-
-
-def magnetUri(info_hash: str, trackers: list | None = None, name: str = "") -> str:
-    uri = f"magnet:?xt=urn:btih:{info_hash}"
-    if name:
-        uri += "&dn=" + GLib.Uri.escape_string(name, None, False)
-    for tracker in trackers or []:
-        if tracker.startswith("tracker:"):
-            tracker = tracker[len("tracker:"):]
-        elif tracker.startswith("dht:"):
-            continue
-        uri += "&tr=" + GLib.Uri.escape_string(tracker, None, False)
-    return uri
 
 
 class TorrentFile(GObject.Object):
@@ -477,7 +460,7 @@ class Nuvio(GObject.Object):
             for item in files:
                 if os.path.basename(item.path) == filename:
                     return item.index
-        videos = [item for item in files if isVideo(item.path)] or files
+        videos = [item for item in files if is_video(item.path)] or files
         return max(videos, key=lambda item: item.size).index
 
     async def prepareStream(self, torrent_id: str, file_index: int, filename: str = "") -> dict:
@@ -495,7 +478,7 @@ class Nuvio(GObject.Object):
 
     async def stream(self, info_hash: str, file_index: int | None = None, trackers: list | None = None,
                      filename: str = "") -> dict:
-        torrent_id = await self.addTorrent(magnetUri(info_hash, trackers))
+        torrent_id = await self.addTorrent(magnet_uri(info_hash, trackers))
         await self.waitForMetadata(torrent_id)
         index = self.pickFile(torrent_id, file_index, filename)
         return await self.prepareStream(torrent_id, index, filename)

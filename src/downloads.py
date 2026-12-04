@@ -1,7 +1,6 @@
 import asyncio
 import json
 import os
-import re
 import time
 import uuid
 from pathlib import Path
@@ -9,8 +8,9 @@ from pathlib import Path
 import httpx
 from gi.repository import Gio, GLib, GObject
 
-from .integrations import models
 from .integrations.endpoints import HEADERS
+from .integrations import models
+from .media_paths import media_path, unique_path
 
 CHUNK_SIZE = 256 * 1024
 UPDATE_INTERVAL_S = 0.5
@@ -23,41 +23,6 @@ SAVED_FIELDS = ("id", "title", "subtitle", "poster", "meta_id", "meta_type", "vi
 def default_folder() -> Path:
     base = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
     return Path(base or Path.home() / "Downloads") / "Chelsea"
-
-
-def safe_name(name: str) -> str:
-    name = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", name).strip()
-    return name[:180] or "video"
-
-
-def unique_path(path: Path) -> Path:
-    candidate = path
-    number = 1
-    while candidate.exists():
-        candidate = path.with_name(f"{path.stem} ({number}){path.suffix}")
-        number += 1
-    return candidate
-
-
-def file_extension(stream) -> str:
-    suffix = Path(stream.filename).suffix if stream.filename else ""
-    return suffix if 2 <= len(suffix) <= 5 else ".mp4"
-
-
-def title_with_year(meta) -> str:
-    year = re.search(r"\d{4}", meta.release_info or meta.released or "")
-    return f"{meta.name} ({year.group()})" if year else meta.name
-
-
-def media_path(folder: Path, meta, video, stream) -> Path:
-    title = title_with_year(meta)
-    folder_name = f"{title} [imdbid-{meta.id}]" if meta.id.startswith("tt") else title
-    extension = file_extension(stream)
-    if video is not None and (video.season or video.episode):
-        season = f"Season {video.season:02d}"
-        name = f"{meta.name} S{video.season:02d}E{video.episode:02d}{extension}"
-        return folder / "Shows" / safe_name(folder_name) / season / safe_name(name)
-    return folder / "Movies" / safe_name(folder_name) / safe_name(title + extension)
 
 
 class Downloads(GObject.Object):
