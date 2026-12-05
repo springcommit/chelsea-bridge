@@ -9,6 +9,7 @@ _EXPORTS = {
     "Nuvio": (".nuvio", "Nuvio"),
     "EngineError": (".nuvio", "EngineError"),
     "Images": (".images", "Images"),
+    "MediaHub": (".hub", "MediaHub"),
 }
 
 

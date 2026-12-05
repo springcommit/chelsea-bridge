@@ -48,6 +48,11 @@ class Jellyfin(Integration):
 
     name = "jellyfin"
     display_name = "Jellyfin"
+    supports_library = False
+    supports_see_all = False
+    supports_similar = True
+    supports_fix_match = True
+    supports_trash = True
     MODEL_CLASSES = {
         "Meta": models.Meta,
         "Video": models.Video,
@@ -56,7 +61,6 @@ class Jellyfin(Integration):
 
     serverRunning = GObject.Property(type=bool, default=False)
     serverStarting = GObject.Property(type=bool, default=False)
-    catalog_revision = GObject.Property(type=int, default=0)
 
     def __init__(self, settings, server: JellyfinServer | None = None):
         super().__init__()
@@ -272,6 +276,12 @@ class Jellyfin(Integration):
         if titles_changed or progress != self.progress:
             self.progress = progress
             self.library_revision += 1
+
+    def owns_meta(self, meta_id: str) -> bool:
+        return is_jellyfin(meta_id)
+
+    def owns_catalog(self, catalog: models.Catalog) -> bool:
+        return catalog.source_id == self.name or is_jellyfin(catalog.base_url)
 
     def nextUp(self) -> list[models.LibraryItem]:
         return list(self.next_up)

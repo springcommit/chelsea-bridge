@@ -1,6 +1,7 @@
 integration_sources = [
   '__init__.py',
   'endpoints.py',
+  'hub.py',
   'images.py',
   'integration.py',
   'jellyfin.py',

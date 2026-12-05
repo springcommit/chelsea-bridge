@@ -94,6 +94,8 @@ class Stremio(Integration):
 
     name = "stremio"
     display_name = "Stremio"
+    supports_library = True
+    supports_see_all = True
     MODEL_CLASSES = {
         'Meta': models.Meta,
         'Video': models.Video,
@@ -363,6 +365,7 @@ class Stremio(Integration):
             addons.append(model)
         self.replace(self.addons, addons)
         self.addons_revision += 1
+        self.catalog_revision += 1
 
     async def localAddonEntries(self) -> list:
         urls = await asyncio.to_thread(self.readLocalAddons)
@@ -395,6 +398,7 @@ class Stremio(Integration):
             addon.installed = True
         self.replace(self.addons, addons)
         self.addons_revision += 1
+        self.catalog_revision += 1
 
     async def installAddon(self, transport_url: str) -> models.Addon:
         transport_url = manifestUrl(transport_url)
@@ -408,6 +412,15 @@ class Stremio(Integration):
 
     def parseLink(self, uri: str) -> dict | None:
         return parseDeepLink(uri)
+
+    def owns_meta(self, meta_id: str) -> bool:
+        return True
+
+    def owns_catalog(self, catalog: models.Catalog) -> bool:
+        return catalog.source_id != "jellyfin"
+
+    def configureUrl(self, addon: models.Addon) -> str:
+        return addonBase(addon.transport_url) + "/configure"
 
     async def previewAddon(self, transport_url: str) -> models.Addon:
         transport_url = manifestUrl(transport_url)

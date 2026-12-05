@@ -18,10 +18,9 @@ from gettext import gettext as _
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from .constants import APPLICATION_ID, DONATE_URL, NAME, RESOURCE_PATH, WEBSITE
-from .integrations import Images, Jellyfin, Nuvio, Stremio
+from .integrations import Images, Jellyfin, LoginFailed, MediaHub, Nuvio, Stremio
 from .media_paths import has_videos
 from . import profiles
-from .integrations import LoginFailed
 from .gpu import prefer_nvidia_gpu
 from .mpris import MPRIS
 from .passwords import Secrets
@@ -52,6 +51,7 @@ class ChelseaApplication(Adw.Application):
         self.downloads = Downloads(self.settings, self.engine, self.start_engine)
         self.downloads.connect('finished', self.on_download_finished)
         self.jellyfin = Jellyfin(self.settings)
+        self.media = MediaHub(self.stremio, [self.jellyfin])
         self.playback_memory = PlaybackMemory()
         self.settings.connect('changed::download-folder', self.on_download_folder_changed)
         self.settings.connect('changed::jellyfin-realtime-monitor', self.on_realtime_monitor_changed)
@@ -66,8 +66,7 @@ class ChelseaApplication(Adw.Application):
 
     def select_profile(self, profile: dict) -> None:
         self.settings.set_string('last-profile', profile['id'])
-        self.stremio.useProfile(profile)
-        self.jellyfin.useProfile(profile)
+        self.media.use_profile(profile)
         self.last_refresh = time.monotonic()
         if self.window is not None:
             self.window.show_main()
@@ -120,9 +119,7 @@ class ChelseaApplication(Adw.Application):
         if not self.stremio.ready or now - self.last_refresh < REFRESH_MIN_GAP:
             return
         self.last_refresh = now
-        self.stremio.runInBackground(self.stremio.refresh())
-        if self.jellyfin.ready:
-            self.jellyfin.runInBackground(self.jellyfin.refresh())
+        self.media.refresh_ready()
 
     def start_engine(self) -> bool:
         if self.engine.available:
@@ -201,8 +198,7 @@ class ChelseaApplication(Adw.Application):
     def do_shutdown(self) -> None:
         if self.player_page is not None:
             self.player_page.close_player()
-        self.stremio.close()
-        self.jellyfin.close()
+        self.media.close()
         self.images.close()
         self.downloads.close()
         self.jellyfin.terminate_instance()

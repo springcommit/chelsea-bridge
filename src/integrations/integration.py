@@ -26,6 +26,13 @@ class Integration(GObject.Object):
     ready = GObject.Property(type=bool, default=False)
     library_revision = GObject.Property(type=int, default=0)
     addons_revision = GObject.Property(type=int, default=0)
+    catalog_revision = GObject.Property(type=int, default=0)
+
+    supports_library = False
+    supports_see_all = True
+    supports_similar = False
+    supports_fix_match = False
+    supports_trash = False
 
     def __init__(self):
         super().__init__()
@@ -141,3 +148,18 @@ class Integration(GObject.Object):
 
     def parseLink(self, uri: str) -> dict | None:
         return None
+
+    def owns_meta(self, meta_id: str) -> bool:
+        return False
+
+    def owns_catalog(self, catalog: models.Catalog) -> bool:
+        return False
+
+    def nextUp(self) -> list[models.LibraryItem]:
+        return []
+
+    async def similarTo(self, meta: models.Meta) -> list[models.Meta]:
+        return []
+
+    def configureUrl(self, addon: models.Addon) -> str:
+        return ""
