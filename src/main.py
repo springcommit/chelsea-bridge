@@ -56,7 +56,7 @@ class ChelseaApplication(Adw.Application):
         self.playback_memory = PlaybackMemory()
         self.settings.connect('changed::download-folder', self.on_download_folder_changed)
         self.settings.connect('changed::jellyfin-realtime-monitor', self.on_realtime_monitor_changed)
-        self.mpris = MPRIS(self)
+        self.mpris = MPRIS(raise_window=self.raise_window, quit_app=self.quit)
 
         self.create_action('quit', lambda *args: self.quit(), ['<control>q'])
         self.create_action('preferences', self.on_preferences_action, ['<control>comma'])
@@ -200,12 +200,18 @@ class ChelseaApplication(Adw.Application):
         self.window = None
         return False
 
+    def raise_window(self) -> None:
+        window = self.get_active_window() or self.window
+        if window is not None:
+            window.present()
+
     def do_shutdown(self) -> None:
         if self.refresh_source:
             GLib.source_remove(self.refresh_source)
             self.refresh_source = 0
         if self.player_page is not None:
             self.player_page.close_player()
+        self.mpris.close()
         self.media.close()
         self.images.close()
         self.downloads.close()

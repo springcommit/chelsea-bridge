@@ -316,7 +316,7 @@ class PlayerPage(Adw.NavigationPage):
         self.status_source = GLib.timeout_add(STATUS_INTERVAL_MS, self.on_status_tick)
         self.task = asyncio.create_task(self.start())
         self.app.player_page = self
-        self.app.mpris.update()
+        self.app.mpris.attach(self)
         self.set_inhibit(not self.paused)
         self.show_ui()
         self.grab_focus()
@@ -335,7 +335,7 @@ class PlayerPage(Adw.NavigationPage):
         self.save_progress()
         if self.app.player_page is self:
             self.app.player_page = None
-            self.app.mpris.update()
+        self.app.mpris.detach(self)
         if self.window is not None:
             if self.keys.get_widget() is self.window:
                 self.window.remove_controller(self.keys)
@@ -1193,8 +1193,54 @@ class PlayerPage(Adw.NavigationPage):
             self.show_ui(stay=self.paused and not self.pause_ready)
 
 
+    @property
+    def is_paused(self) -> bool:
+        return self.paused
+
+    @property
+    def title(self) -> str:
+        return self.get_title() or ""
+
+    @property
+    def album(self) -> str:
+        return self.meta.name if self.video is not None else ""
+
+    @property
+    def volume(self) -> float:
+        return self.volume_scale_adj.get_value() / 100
+
+    @property
+    def can_go_next(self) -> bool:
+        return bool(self.next_btn.get_sensitive())
+
+    @property
+    def can_go_previous(self) -> bool:
+        return bool(self.previous_btn.get_sensitive())
+
+    def play(self) -> None:
+        self.video_widget.set("pause", False)
+
+    def pause(self) -> None:
+        self.video_widget.set("pause", True)
+
     def toggle_pause(self):
         self.video_widget.command("cycle", "pause")
+
+    def stop(self) -> None:
+        if self.window is not None:
+            self.window.pop_page()
+
+    def go_next(self) -> None:
+        self.play_episode(1)
+
+    def go_previous(self) -> None:
+        self.play_episode(-1)
+
+    def seek_absolute(self, seconds: float) -> None:
+        self.video_widget.command("seek", str(seconds), "absolute")
+
+    def set_volume(self, fraction: float) -> None:
+        self.volume_scale_adj.set_value(fraction * 100)
 
     def toggle_fullscreen(self):
         self.video_widget.command("cycle", "fullscreen")
