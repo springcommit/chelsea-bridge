@@ -36,11 +36,6 @@ SIMILAR_LIMIT = 12
 WATCHED_SHARE = 0.9
 ITEM_FIELDS = "Overview,Genres,ProviderIds,People,Path,DateCreated"
 MEDIA_TYPES = {"Movie": "movie", "Series": "series"}
-MODEL_CLASSES = {
-    "Meta": models.Meta,
-    "Video": models.Video,
-    "LibraryItem": models.LibraryItem,
-}
 
 NETWORK_CONFIG = """<?xml version="1.0" encoding="utf-8"?>
 <NetworkConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
@@ -101,13 +96,18 @@ class Jellyfin(Integration):
 
     name = "jellyfin"
     display_name = "Jellyfin"
+    MODEL_CLASSES = {
+        "Meta": models.Meta,
+        "Video": models.Video,
+        "LibraryItem": models.LibraryItem,
+    }
 
     serverRunning = GObject.Property(type=bool, default=False)
     serverStarting = GObject.Property(type=bool, default=False)
     catalog_revision = GObject.Property(type=int, default=0)
 
-    def __init__(self, images, settings):
-        super().__init__(images)
+    def __init__(self, settings):
+        super().__init__()
         self.settings = settings
         self.process = None
         self.log = None
@@ -341,12 +341,6 @@ class Jellyfin(Integration):
 
     async def post(self, path: str, body: dict):
         await self.send_request("POST", path, self.token, json=body)
-
-    def modelFor(self, item_type: str, item_id):
-        key = (item_type, item_id)
-        if key not in self.loaded_models:
-            self.loaded_models[key] = MODEL_CLASSES[item_type]()
-        return self.loaded_models[key]
 
     def imageUrl(self, item: dict, kind: str) -> str:
         if kind == "Backdrop":

@@ -8,6 +8,7 @@ import httpx
 from diskcache import Cache
 from gi.repository import Gdk, GLib, GObject
 
+from ..async_utils import shared_task
 from ..constants import HEADERS
 
 FETCH_CONNECTIONS = 8
@@ -54,12 +55,7 @@ class Images:
         self.cache.close()
 
     def shared(self, key, factory):
-        task = self.pending.get(key)
-        if task is None:
-            task = asyncio.ensure_future(factory())
-            self.pending[key] = task
-            task.add_done_callback(lambda done: self.pending.pop(key, None))
-        return asyncio.shield(task)
+        return shared_task(self.pending, key, factory)
 
     async def loadBytes(self, url: str, priority: bool = False) -> bytes:
         data = await asyncio.to_thread(self.cache.get, url)

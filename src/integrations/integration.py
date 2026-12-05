@@ -2,6 +2,7 @@ import asyncio
 
 from gi.repository import Gio, GObject
 
+from ..async_utils import shared_task
 from . import models
 
 
@@ -18,6 +19,7 @@ class Integration(GObject.Object):
 
     name = "integration"
     display_name = "Integration"
+    MODEL_CLASSES = {}
 
     signed_in = GObject.Property(type=bool, default=False)
     avatar_url = GObject.Property(type=str, default="")
@@ -25,9 +27,8 @@ class Integration(GObject.Object):
     library_revision = GObject.Property(type=int, default=0)
     addons_revision = GObject.Property(type=int, default=0)
 
-    def __init__(self, images):
+    def __init__(self):
         super().__init__()
-        self.images = images
         self.background = set()
         self.pending = {}
         self.loaded_models = {}
@@ -46,12 +47,13 @@ class Integration(GObject.Object):
             print(f"background job failed: {task.exception()!r}")
 
     def shared(self, key, factory):
-        task = self.pending.get(key)
-        if task is None:
-            task = asyncio.ensure_future(factory())
-            self.pending[key] = task
-            task.add_done_callback(lambda done: self.pending.pop(key, None))
-        return asyncio.shield(task)
+        return shared_task(self.pending, key, factory)
+
+    def modelFor(self, item_type: str, item_id) -> GObject.Object:
+        key = (item_type, item_id)
+        if key not in self.loaded_models:
+            self.loaded_models[key] = self.MODEL_CLASSES[item_type]()
+        return self.loaded_models[key]
 
     def getModel(self, item_type: str, model_id) -> GObject.Object | None:
         return self.loaded_models.get((item_type, model_id))

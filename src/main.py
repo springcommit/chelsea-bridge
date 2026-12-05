@@ -42,7 +42,7 @@ class ChelseaApplication(Adw.Application):
         self.settings = Gio.Settings(schema_id=APPLICATION_ID)
         self.images = Images()
         self.secrets = Secrets('stremio')
-        self.stremio = Stremio(self.images, self.settings, self.secrets)
+        self.stremio = Stremio(self.secrets)
         self.engine = Nuvio()
         self.window = None
         self.player_page = None
@@ -51,7 +51,7 @@ class ChelseaApplication(Adw.Application):
         from .downloads import Downloads
         self.downloads = Downloads(self.settings, self.engine, self.start_engine)
         self.downloads.connect('finished', self.on_download_finished)
-        self.jellyfin = Jellyfin(self.images, self.settings)
+        self.jellyfin = Jellyfin(self.settings)
         self.playback_memory = PlaybackMemory()
         self.settings.connect('changed::download-folder', self.on_download_folder_changed)
         self.settings.connect('changed::jellyfin-realtime-monitor', self.on_realtime_monitor_changed)

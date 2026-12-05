@@ -7,10 +7,33 @@ from pathlib import Path
 from urllib.parse import quote
 
 import httpx
-from gi.repository import Gio, GLib, GObject
+from gi.repository import GLib
 
+from ..constants import HEADERS
 from . import models
-from .endpoints import *
+from .endpoints import (
+    ADDON_CATALOG_URL,
+    ADDON_COLLECTION_GET,
+    ADDON_COLLECTION_SET,
+    ADDON_FIELDS,
+    API_URL,
+    DEFAULT_ADDONS,
+    GET_USER,
+    LIBRARY_COLLECTION,
+    LIBRARY_FIELDS,
+    LIBRARY_STATE_FIELDS,
+    LOGIN,
+    LOGOUT,
+    META_FIELDS,
+    META_LIST_FIELDS,
+    PROTECTED_ADDONS,
+    STREAM_FIELDS,
+    STREAM_HINT_FIELDS,
+    VIDEO_FIELDS,
+    addonBase,
+    manifestUrl,
+    parseDeepLink,
+)
 from .integration import Integration, IntegrationError, LoginFailed
 
 API_TIMEOUT = 20
@@ -18,13 +41,6 @@ ADDON_TIMEOUT = 15
 STREAM_TIMEOUT = 25
 FETCH_CONNECTIONS = 16
 WATCHED_THRESHOLD = 0.9
-
-MODEL_CLASSES = {
-    'Meta': models.Meta,
-    'Video': models.Video,
-    'Addon': models.Addon,
-    'LibraryItem': models.LibraryItem,
-}
 
 
 class ServerUnreachable(IntegrationError):
@@ -78,10 +94,15 @@ class Stremio(Integration):
 
     name = "stremio"
     display_name = "Stremio"
+    MODEL_CLASSES = {
+        'Meta': models.Meta,
+        'Video': models.Video,
+        'Addon': models.Addon,
+        'LibraryItem': models.LibraryItem,
+    }
 
-    def __init__(self, images, settings: Gio.Settings, secrets):
-        super().__init__(images)
-        self.settings = settings
+    def __init__(self, secrets):
+        super().__init__()
         self.profile = {}
         self.secrets = secrets
         self.auth_key = ""
@@ -202,12 +223,6 @@ class Stremio(Integration):
         self.user = {}
         self.signed_in = False
 
-
-    def modelFor(self, item_type: str, item_id) -> GObject.Object:
-        key = (item_type, item_id)
-        if key not in self.loaded_models:
-            self.loaded_models[key] = MODEL_CLASSES[item_type]()
-        return self.loaded_models[key]
 
     def makeMeta(self, item: dict) -> models.Meta:
         meta_type = item.get("type", "")

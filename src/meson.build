@@ -26,6 +26,7 @@ configure_file(
 chelsea_sources = [
   '__init__.py',
   'actions.py',
+  'async_utils.py',
   'constants.py',
   'downloads.py',
   'formats.py',
