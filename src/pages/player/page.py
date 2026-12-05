@@ -8,7 +8,15 @@ from ...formats import duration_text, episode_code, rate_text
 from ...components.hero import HeroLogo
 from ...integrations import EngineError, models
 from .advisory import AdvisoryOverlay, content_warnings
-from .bindings import MOUSE_BUTTONS, build_bindings, key_combo, nonrepeatable_keys
+from .bindings import (
+    MESSAGE_ESCAPE,
+    MESSAGE_NEXT_EPISODE,
+    MESSAGE_PREVIOUS_EPISODE,
+    MOUSE_BUTTONS,
+    build_bindings,
+    key_combo,
+    nonrepeatable_keys,
+)
 from .options import OptionsButton
 from .segments import chapter_segments, introdb_segments
 from .thumbnail import ThumbPreview
@@ -280,7 +288,7 @@ class PlayerPage(Adw.NavigationPage):
         self.volume_scale.add_controller(volume_wheel)
 
         volume_middle_click = Gtk.GestureClick(button=2)
-        volume_middle_click.connect("pressed", lambda *args: self.video_widget.command("cycle", "mute"))
+        volume_middle_click.connect("pressed", lambda *args: self.video_widget.toggle_mute())
         self.volume_menu_btn.add_controller(volume_middle_click)
 
         progress_middle_click = Gtk.GestureClick(button=2)
@@ -449,7 +457,7 @@ class PlayerPage(Adw.NavigationPage):
 
     async def try_next_stream(self, detail: str):
         self.tried_streams.add(stream_key(self.stream))
-        self.video_widget.command("stop")
+        self.video_widget.stop()
         self.stop_stream()
         self.set_status(_("Trying Another Stream"))
         stream = await self.next_stream()
@@ -570,7 +578,7 @@ class PlayerPage(Adw.NavigationPage):
             return
         self.switching = True
         self.save_progress()
-        self.video_widget.command("stop")
+        self.video_widget.stop()
         self.stop_stream()
         self.video = video
         self.video_id = video.id
@@ -693,7 +701,7 @@ class PlayerPage(Adw.NavigationPage):
 
     def go_to_chapter_start(self, *args):
         if self.chapter_start is not None:
-            self.video_widget.command("seek", str(self.chapter_start), "absolute")
+            self.video_widget.seek_absolute(self.chapter_start)
 
 
     def set_status(self, title: str):
@@ -950,13 +958,13 @@ class PlayerPage(Adw.NavigationPage):
     @Gtk.Template.Callback()
     def on_skip_clicked(self, button):
         if self.current_segment is not None:
-            self.video_widget.command("seek", str(self.current_segment.end), "absolute")
+            self.video_widget.seek_absolute(self.current_segment.end)
             self.skip_button.set_visible(False)
 
     def on_pause_changed(self, paused: bool):
         at_end = self.duration - self.position <= END_MARGIN_S
         if not paused and at_end and self.video_widget.get("eof-reached", False):
-            self.video_widget.command("seek", "0", "absolute")
+            self.video_widget.seek_absolute(0)
             self.skip_pause_changes = 0
         if self.skip_pause_changes > 0:
             self.skip_pause_changes -= 1
@@ -1020,7 +1028,7 @@ class PlayerPage(Adw.NavigationPage):
         self.volume_scale_adj.set_value(volume)
         self.syncing_volume = False
         if volume > 0 and self.video_widget.get("mute", False):
-            self.video_widget.set("mute", False)
+            self.video_widget.set_mute(False)
         self.update_volume_icon()
         self.settings.set_double("volume", volume)
         self.app.mpris.update()
@@ -1034,13 +1042,13 @@ class PlayerPage(Adw.NavigationPage):
             self.stream_failed(_("The stream could not be decoded"))
 
     def on_message(self, widget, name):
-        if name == "next-episode":
+        if name == MESSAGE_NEXT_EPISODE:
             self.play_episode(1)
-        elif name == "previous-episode":
+        elif name == MESSAGE_PREVIOUS_EPISODE:
             self.play_episode(-1)
-        elif name == "escape":
+        elif name == MESSAGE_ESCAPE:
             if self.window is not None and self.window.is_fullscreen():
-                self.video_widget.set("fullscreen", False)
+                self.video_widget.set_fullscreen(False)
             elif self.window is not None:
                 self.window.pop_page()
 
@@ -1094,7 +1102,7 @@ class PlayerPage(Adw.NavigationPage):
     def on_chapter_selected(self, action, value):
         index = value.get_int32()
         if 0 <= index < len(self.chapters):
-            self.video_widget.command("seek", str(self.chapters[index].get("time", 0)), "absolute")
+            self.video_widget.seek_absolute(self.chapters[index].get("time", 0))
         action.set_state(value)
 
     @Gtk.Template.Callback()
@@ -1108,7 +1116,7 @@ class PlayerPage(Adw.NavigationPage):
         self.remember_track_choice(action.get_name(), value.get_string())
         if prop == "sid" and value.get_string() != "no":
             self.video_widget.set("sub-visibility", True)
-        self.video_widget.set(prop, value.get_string())
+        self.video_widget.set_track(prop, value.get_string())
 
     def remember_track_choice(self, kind: str, track_id: str):
         if not self.tracked or kind not in ("audio", "subtitle"):
@@ -1218,13 +1226,13 @@ class PlayerPage(Adw.NavigationPage):
         return bool(self.previous_btn.get_sensitive())
 
     def play(self) -> None:
-        self.video_widget.set("pause", False)
+        self.video_widget.set_paused(False)
 
     def pause(self) -> None:
-        self.video_widget.set("pause", True)
+        self.video_widget.set_paused(True)
 
     def toggle_pause(self):
-        self.video_widget.command("cycle", "pause")
+        self.video_widget.toggle_pause()
 
     def stop(self) -> None:
         if self.window is not None:
@@ -1237,13 +1245,13 @@ class PlayerPage(Adw.NavigationPage):
         self.play_episode(-1)
 
     def seek_absolute(self, seconds: float) -> None:
-        self.video_widget.command("seek", str(seconds), "absolute")
+        self.video_widget.seek_absolute(seconds)
 
     def set_volume(self, fraction: float) -> None:
         self.volume_scale_adj.set_value(fraction * 100)
 
     def toggle_fullscreen(self):
-        self.video_widget.command("cycle", "fullscreen")
+        self.video_widget.toggle_fullscreen()
 
     def sync_fullscreen(self, fullscreen: bool):
         icon = "cine-view-restore-symbolic" if fullscreen else "cine-view-fullscreen-symbolic"
@@ -1259,7 +1267,7 @@ class PlayerPage(Adw.NavigationPage):
 
     def on_window_fullscreen_changed(self, window, pspec):
         if self.video_widget.get("fullscreen", False) != window.is_fullscreen():
-            self.video_widget.set("fullscreen", window.is_fullscreen())
+            self.video_widget.set_fullscreen(window.is_fullscreen())
 
     def on_window_active_changed(self, window, pspec):
         if not window.is_active():
@@ -1267,21 +1275,21 @@ class PlayerPage(Adw.NavigationPage):
             self.set_space_holding(False)
 
     def seek_relative(self, seconds: float):
-        self.video_widget.command("seek", str(seconds), "relative")
+        self.video_widget.seek_relative(seconds)
         self.show_ui()
 
     def show_speed_text(self, text: str, duration: str = "1000"):
-        self.video_widget.command("show-text", text, duration)
+        self.video_widget.show_text(text, duration)
 
     def start_fast_playback(self):
-        self.video_widget.set("pause", False)
+        self.video_widget.set_paused(False)
         self.normal_speed = self.video_widget.get("speed", 1.0)
         fast = self.normal_speed * 2
-        self.video_widget.set("speed", fast)
+        self.video_widget.set_speed(fast)
         self.show_speed_text(f"{fast:g}× ⯈⯈", "100000000")
 
     def stop_fast_playback(self):
-        self.video_widget.set("speed", self.normal_speed)
+        self.video_widget.set_speed(self.normal_speed)
         self.show_speed_text(f"{self.normal_speed:g}×")
 
 
@@ -1431,20 +1439,20 @@ class PlayerPage(Adw.NavigationPage):
     def on_progress_changed(self, adjustment):
         if self.syncing_progress:
             return
-        self.video_widget.command("seek", str(adjustment.get_value()), "absolute")
+        self.video_widget.seek_absolute(adjustment.get_value())
         self.show_ui(stay=self.paused)
 
     def on_progress_pressed(self, *args):
         self.playing_on_press = not self.paused
         if self.playing_on_press:
             self.skip_pause_changes += 1
-            self.video_widget.command("set", "pause", "yes")
+            self.video_widget.set_paused(True)
 
     def on_progress_released(self, *args):
         if self.playing_on_press:
             self.skip_pause_changes += 1
             self.playing_on_press = False
-            self.video_widget.command("set", "pause", "no")
+            self.video_widget.set_paused(False)
 
     @Gtk.Template.Callback()
     def on_play_clicked(self, button):
@@ -1471,11 +1479,11 @@ class PlayerPage(Adw.NavigationPage):
     @Gtk.Template.Callback()
     def on_volume_changed(self, scale):
         if not self.syncing_volume:
-            self.video_widget.command("set", "volume", str(scale.get_value()))
+            self.video_widget.set_volume(scale.get_value())
         self.update_volume_icon()
 
     @Gtk.Template.Callback()
     def on_mute_toggled(self, button):
         if bool(self.video_widget.get("mute", False)) != button.get_active():
-            self.video_widget.set("mute", button.get_active())
+            self.video_widget.set_mute(button.get_active())
         self.update_volume_icon()

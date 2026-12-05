@@ -2,6 +2,11 @@ from gettext import gettext as _
 
 from gi.repository import Gdk
 
+MESSAGE_ESCAPE = "escape"
+MESSAGE_NEXT_EPISODE = "next-episode"
+MESSAGE_PREVIOUS_EPISODE = "previous-episode"
+SCRIPT_MESSAGES = (MESSAGE_ESCAPE, MESSAGE_NEXT_EPISODE, MESSAGE_PREVIOUS_EPISODE)
+
 MOUSE_BUTTONS = {
     1: "MBTN_LEFT",
     2: "MBTN_MID",
@@ -110,15 +115,15 @@ LEFT             seek -5; show-text "⯇⯇"
 RIGHT            seek 5; show-text "⯈⯈"
 F11              nonrepeatable cycle fullscreen
 f                nonrepeatable cycle fullscreen
-ESC              nonrepeatable script-message escape
+ESC              nonrepeatable script-message {MESSAGE_ESCAPE}
 MBTN_LEFT_DBL    nonrepeatable cycle fullscreen
 MBTN_MID         nonrepeatable cycle fullscreen
-MBTN_BACK        nonrepeatable script-message previous-episode
-MBTN_FORWARD     nonrepeatable script-message next-episode
-PREV             nonrepeatable script-message previous-episode
-NEXT             nonrepeatable script-message next-episode
-p                nonrepeatable script-message previous-episode
-n                nonrepeatable script-message next-episode
+MBTN_BACK        nonrepeatable script-message {MESSAGE_PREVIOUS_EPISODE}
+MBTN_FORWARD     nonrepeatable script-message {MESSAGE_NEXT_EPISODE}
+PREV             nonrepeatable script-message {MESSAGE_PREVIOUS_EPISODE}
+NEXT             nonrepeatable script-message {MESSAGE_NEXT_EPISODE}
+p                nonrepeatable script-message {MESSAGE_PREVIOUS_EPISODE}
+n                nonrepeatable script-message {MESSAGE_NEXT_EPISODE}
 ,                add sub-delay -0.1; show-text "{sub_delay}: ${{sub-delay}}"
 .                add sub-delay +0.1; show-text "{sub_delay}: ${{sub-delay}}"
 m                nonrepeatable no-osd cycle mute; no-osd set user-data/show-icon "yes"

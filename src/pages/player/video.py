@@ -2,6 +2,7 @@ import ctypes
 
 from gi.repository import GLib, GObject, Gtk
 
+from .bindings import SCRIPT_MESSAGES
 from .gl_context import GL_FRAMEBUFFER_BINDING, GL_VIEWPORT, display_params, load_gl_function, mpv, proc_address_loader
 
 
@@ -91,7 +92,7 @@ class MpvVideo(Gtk.GLArea):
         for name in self.OBSERVED:
             self.player.observe_property(name, self.on_property)
         self.player.register_event_callback(self.on_event)
-        for name in ("escape", "next-episode", "previous-episode"):
+        for name in SCRIPT_MESSAGES:
             self.player.register_message_handler(name, self.message_handler(name))
 
     def message_handler(self, name: str):
@@ -237,6 +238,45 @@ class MpvVideo(Gtk.GLArea):
             setattr(self.player, name.replace("-", "_"), value)
         except Exception as error:
             print(f"player: setting {name} failed: {error}")
+
+    def stop(self):
+        self.command("stop")
+
+    def seek_absolute(self, seconds: float):
+        self.command("seek", str(seconds), "absolute")
+
+    def seek_relative(self, seconds: float):
+        self.command("seek", str(seconds), "relative")
+
+    def set_paused(self, paused: bool):
+        self.set("pause", paused)
+
+    def toggle_pause(self):
+        self.command("cycle", "pause")
+
+    def set_volume(self, volume: float):
+        self.command("set", "volume", str(volume))
+
+    def set_mute(self, muted: bool):
+        self.set("mute", muted)
+
+    def toggle_mute(self):
+        self.command("cycle", "mute")
+
+    def set_speed(self, speed: float):
+        self.set("speed", speed)
+
+    def set_fullscreen(self, fullscreen: bool):
+        self.set("fullscreen", fullscreen)
+
+    def toggle_fullscreen(self):
+        self.command("cycle", "fullscreen")
+
+    def show_text(self, text: str, duration: str = "1000"):
+        self.command("show-text", text, duration)
+
+    def set_track(self, prop: str, value: str):
+        self.set(prop, value)
 
     def shutdown(self):
         if self.player is None:
