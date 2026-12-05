@@ -71,6 +71,7 @@ src/pages/player/options.blp
 src/pages/player/page.blp
 src/pages/player/page.py
 src/pages/player/segments.py
+src/pages/player/stream_session.py
 src/pages/player/up_next.blp
 src/pages/player/up_next.py
 src/pages/player/thumbnail.py

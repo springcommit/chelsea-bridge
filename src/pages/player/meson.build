@@ -6,6 +6,7 @@ player_sources = [
   'options.py',
   'page.py',
   'segments.py',
+  'stream_session.py',
   'thumbnail.py',
   'up_next.py',
   'video.py',

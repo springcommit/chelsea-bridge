@@ -4,9 +4,9 @@ from gettext import gettext as _
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from ...languages import code_list
-from ...formats import duration_text, episode_code, rate_text
+from ...formats import duration_text, episode_code
 from ...components.hero import HeroLogo
-from ...integrations import EngineError, models
+from ...integrations import models
 from .advisory import AdvisoryOverlay, content_warnings
 from .bindings import (
     MESSAGE_ESCAPE,
@@ -19,6 +19,7 @@ from .bindings import (
 )
 from .options import OptionsButton
 from .segments import chapter_segments, introdb_segments
+from .stream_session import END_MARGIN_S, StreamSession
 from .thumbnail import ThumbPreview
 from .up_next import UpNext
 from .video import PASSTHROUGH_CODECS, MpvVideo, hwdec_option
@@ -33,9 +34,6 @@ MAX_ADDON_SUBTITLES = 60
 THUMB_WIDTH = 200
 THUMB_SIZE = 168
 MAX_VOLUME = 150
-END_MARGIN_S = 10
-MAX_RELOADS = 3
-MAX_FALLBACKS = 3
 UP_NEXT_LEAD_S = 30
 PAUSE_SCREEN_S = 5
 
@@ -46,12 +44,6 @@ def track_label(track: dict) -> str:
     if track.get("codec"):
         label = f"{label} ({track['codec']})" if label else track["codec"]
     return label or _("Track {}").format(track.get("id"))
-
-
-def stream_key(stream: models.Stream) -> str:
-    if stream.info_hash:
-        return f"{stream.info_hash}:{stream.file_index}"
-    return stream.url
 
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/player/page.ui')
@@ -114,9 +106,10 @@ class PlayerPage(Adw.NavigationPage):
         self.meta = meta
         self.video = video
         self.video_id = video_id
-        self.stream = stream
         self.episodes = list(meta.videos) if meta.is_series else []
         self.tracked = not meta.id.startswith(("magnet:", "http://", "https://", "file://"))
+        self.session = StreamSession(
+            self.integration, self.engine, app.start_engine, meta.type, video_id, stream, self.tracked)
 
         self.position = 0.0
         self.duration = 0.0
@@ -128,9 +121,6 @@ class PlayerPage(Adw.NavigationPage):
         self.started = False
         self.closed = False
         self.switching = False
-        self.stream_id = ""
-        self.reloads = 0
-        self.reload_position = 0.0
         self.window_fitted = False
         self.resize_animations = []
         self.memory = app.playback_memory
@@ -139,9 +129,6 @@ class PlayerPage(Adw.NavigationPage):
         self.current_segment = None
         self.up_next_done = False
         self.advisory_done = False
-        self.fallbacks = 0
-        self.tried_streams = set()
-        self.stream_played = False
         self.task = None
         self.hide_source = 0
         self.status_source = 0
@@ -162,7 +149,6 @@ class PlayerPage(Adw.NavigationPage):
         self.chapters = []
         self.chapter_start = None
         self.addon_subtitles = []
-        self.url = ""
         self.thumb = None
         self.thumb_loaded = True
         self.thumb_width = THUMB_WIDTH
@@ -365,12 +351,7 @@ class PlayerPage(Adw.NavigationPage):
         self.video_widget.shutdown()
         if self.thumb is not None:
             self.thumb.shutdown()
-        self.stop_stream()
-
-    def stop_stream(self):
-        if self.stream_id:
-            self.engine.stopStream(self.stream_id)
-            self.stream_id = ""
+        self.session.stop_stream()
 
     def set_inhibit(self, inhibit: bool):
         if inhibit and not self.inhibit_cookie and self.window is not None:
@@ -395,18 +376,18 @@ class PlayerPage(Adw.NavigationPage):
 
     async def start(self):
         try:
-            url = await self.resolve_url()
+            url = await self.session.resolve_url(on_status=self.set_status)
         except asyncio.CancelledError:
             raise
         except Exception as error:
-            self.stream_failed(str(error))
+            self.handle_stream_error(str(error))
+            return
+        if self.closed:
             return
         start = self.resume_position()
         self.set_status(_("Loading"))
-        self.url = url
-        self.stream_played = False
         self.window_fitted = False
-        self.video_widget.play(url, start=start, headers=self.stream.headers)
+        self.video_widget.play(url, start=start, headers=self.session.stream.headers)
         self.thumb_loaded = False
         asyncio.create_task(self.load_segments())
         await self.add_addon_subtitles()
@@ -445,48 +426,32 @@ class PlayerPage(Adw.NavigationPage):
 
     def remember_stream(self):
         if self.tracked and self.settings.get_boolean("instant-resume"):
-            self.memory.remember_stream(self.meta.id, self.video_id, self.stream)
+            self.memory.remember_stream(self.meta.id, self.video_id, self.session.stream)
 
-    def stream_failed(self, detail: str):
-        self.memory.forget_stream(self.meta.id)
-        if self.fallbacks < MAX_FALLBACKS and self.tracked and not self.stream_played:
-            self.fallbacks += 1
-            self.task = asyncio.create_task(self.try_next_stream(detail))
-        else:
-            self.set_error(_("Could Not Play This Stream"), detail)
+    def handle_stream_error(self, detail: str):
+        action, value = self.session.decide_error_recovery(detail, self.position)
+        self.apply_recovery(action, value)
+
+    def apply_recovery(self, action: str, value):
+        if action == "reconnect":
+            self.set_status(_("Reconnecting"))
+            self.video_widget.play(self.session.url, start=value, headers=self.session.stream.headers)
+        elif action == "failover":
+            self.memory.forget_stream(self.meta.id)
+            self.task = asyncio.create_task(self.try_next_stream(value))
+        elif action == "error":
+            self.memory.forget_stream(self.meta.id)
+            self.set_error(_("Could Not Play This Stream"), value)
 
     async def try_next_stream(self, detail: str):
-        self.tried_streams.add(stream_key(self.stream))
         self.video_widget.stop()
-        self.stop_stream()
         self.set_status(_("Trying Another Stream"))
-        stream = await self.next_stream()
+        stream = await self.session.next_stream()
         if stream is None:
             self.set_error(_("Could Not Play This Stream"), detail)
             return
-        self.stream = stream
+        self.session.stream = stream
         await self.start()
-
-    async def next_stream(self) -> models.Stream | None:
-        async for source, streams in self.integration.iterStreams(self.meta.type, self.video_id):
-            for stream in streams:
-                if stream.is_external or stream_key(stream) in self.tried_streams:
-                    continue
-                if stream.source_id == self.stream.source_id:
-                    return stream
-        return None
-
-    async def resolve_url(self) -> str:
-        stream = self.stream
-        if not stream.is_torrent:
-            return stream.url
-        if not self.app.start_engine():
-            raise EngineError(self.engine.error)
-        self.set_status(_("Connecting to Peers"))
-        file_index = stream.file_index if stream.file_index >= 0 else None
-        info = await self.engine.stream(stream.info_hash, file_index, stream.trackers, stream.filename)
-        self.stream_id = info["stream_id"]
-        return info["url"]
 
     def resume_position(self) -> float:
         if not self.tracked or self.from_start:
@@ -500,8 +465,8 @@ class PlayerPage(Adw.NavigationPage):
         if not self.tracked:
             return
         extra = {}
-        if self.stream.filename:
-            extra["filename"] = self.stream.filename
+        if self.session.stream.filename:
+            extra["filename"] = self.session.stream.filename
         try:
             subtitles = await self.integration.getSubtitles(self.meta.type, self.video_id, **extra)
         except Exception as error:
@@ -565,9 +530,9 @@ class PlayerPage(Adw.NavigationPage):
             for stream in streams:
                 if stream.is_external:
                     continue
-                if self.stream.binge_group and stream.binge_group == self.stream.binge_group:
+                if self.session.stream.binge_group and stream.binge_group == self.session.stream.binge_group:
                     return stream
-                if same_source is None and stream.source_id == self.stream.source_id:
+                if same_source is None and stream.source_id == self.session.stream.source_id:
                     same_source = stream
                 if fallback is None:
                     fallback = stream
@@ -579,13 +544,10 @@ class PlayerPage(Adw.NavigationPage):
         self.switching = True
         self.save_progress()
         self.video_widget.stop()
-        self.stop_stream()
+        self.session.stop_stream()
         self.video = video
         self.video_id = video.id
         self.position = self.duration = self.last_saved = 0.0
-        self.reloads = 0
-        self.fallbacks = 0
-        self.tried_streams = set()
         self.up_next_done = False
         self.up_next.close()
         self.skip_button.set_visible(False)
@@ -598,7 +560,7 @@ class PlayerPage(Adw.NavigationPage):
             if stream is None:
                 self.set_error(_("No Streams Found"), _("No addon has a stream for this episode"))
                 return
-            self.stream = stream
+            self.session.reset_for_video(video.id, stream)
             await self.start()
         finally:
             self.switching = False
@@ -637,7 +599,7 @@ class PlayerPage(Adw.NavigationPage):
         self.video_progress_scale.add_controller(hover)
 
     def setup_thumbnails(self):
-        if self.closed or not self.url:
+        if self.closed or not self.session.url:
             return GLib.SOURCE_REMOVE
         width = self.video_widget.get("width", 1280) or 1280
         height = self.video_widget.get("height", 720) or 720
@@ -656,7 +618,7 @@ class PlayerPage(Adw.NavigationPage):
             self.thumb.realize()
         self.thumb_width = thumb_width
         self.thumb.set_size_request(thumb_width, thumb_height)
-        self.thumb.load(self.url, self.stream.headers)
+        self.thumb.load(self.session.url, self.session.stream.headers)
         return GLib.SOURCE_REMOVE
 
     def hide_time_tooltip(self, *args):
@@ -728,17 +690,8 @@ class PlayerPage(Adw.NavigationPage):
         self.status_stack.set_visible_child_name("loading")
         self.status_stack.set_visible(loading)
         if loading:
-            self.status_detail.set_label(self.status_text())
+            self.status_detail.set_label(self.session.status_detail(self.cache_percent))
             self.status_detail.set_visible(bool(self.status_detail.get_label()))
-
-    def status_text(self) -> str:
-        parts = []
-        if self.stream.is_torrent and self.engine.available:
-            parts.append(_("{} peers").format(self.engine.peers))
-            parts.append(rate_text(self.engine.download_rate))
-        if self.cache_percent is not None:
-            parts.append(f"{self.cache_percent}%")
-        return " · ".join(parts)
 
     def on_playback_restart(self, widget):
         if self.opening:
@@ -747,7 +700,7 @@ class PlayerPage(Adw.NavigationPage):
             if not self.advisory_done:
                 asyncio.create_task(self.show_advisory())
         self.opening = False
-        self.stream_played = True
+        self.session.mark_played()
         self.update_status()
         self.fit_window()
         self.lock_aspect()
@@ -896,8 +849,9 @@ class PlayerPage(Adw.NavigationPage):
             self.on_end_reached()
 
     def on_end_reached(self):
-        if self.duration - self.position > END_MARGIN_S:
-            self.reload_stream()
+        action, value = self.session.decide_eof(self.position, self.duration)
+        if action != "ended":
+            self.apply_recovery(action, value)
             return
         self.position = self.duration
         self.save_progress()
@@ -906,18 +860,6 @@ class PlayerPage(Adw.NavigationPage):
             self.play_episode(1)
         else:
             self.show_ui(stay=True)
-
-    def reload_stream(self):
-        if self.position - self.reload_position < END_MARGIN_S:
-            self.reloads += 1
-        else:
-            self.reloads = 1
-        self.reload_position = self.position
-        if self.reloads > MAX_RELOADS:
-            self.stream_failed(_("The stream keeps stopping at this point"))
-            return
-        self.set_status(_("Reconnecting"))
-        self.video_widget.play(self.url, start=self.position, headers=self.stream.headers)
 
     def next_episode(self) -> models.Video | None:
         index = self.episode_index()
@@ -1036,10 +978,7 @@ class PlayerPage(Adw.NavigationPage):
     def on_end_file(self, widget, reason):
         if reason != "4" or self.switching:
             return
-        if self.stream_played:
-            self.reload_stream()
-        else:
-            self.stream_failed(_("The stream could not be decoded"))
+        self.handle_stream_error(_("The stream could not be decoded"))
 
     def on_message(self, widget, name):
         if name == MESSAGE_NEXT_EPISODE:
