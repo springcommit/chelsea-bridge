@@ -106,13 +106,6 @@ async def play_meta(app, meta_type: str, meta_id: str):
     await show_meta(app, meta_type, meta_id, play=True)
 
 
-def play_link(app, link, file=None):
-    from .components.link_opener import build_link_playback
-    from .pages.player import PlayerPage
-    meta, stream = build_link_playback(link, file)
-    show_page(app, PlayerPage(meta, None, link.url, stream))
-
-
 async def show_meta(app, meta_type: str, meta_id: str, play: bool = False):
     from .pages.details import DetailsPage
     integration = app.media.for_meta(meta_id)

@@ -2,10 +2,9 @@ import asyncio
 
 from gi.repository import Adw, Gio, Gtk
 
-from ... import actions
+from ... import player_launcher
 from ...components import Row, links
 from ...formats import catalog_title
-from ...components.link_opener import dialog_for
 
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/search/page.ui')
@@ -60,8 +59,7 @@ class SearchPage(Adw.Bin):
             self.query = ""
             self.entry.set_text("")
             self.stack.set_visible_child_name("start")
-            app = Gio.Application.get_default()
-            dialog_for(link, lambda _d, item, file: actions.play_link(app, item, file)).present(self.get_root())
+            player_launcher.open_link_dialog(Gio.Application.get_default(), link)
             return
 
         rows = []

@@ -4,6 +4,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
+from ... import player_launcher
 from ...formats import episode_label
 from ...integrations import models
 from ...media_paths import magnet_uri
@@ -122,9 +123,7 @@ class StreamsView(Adw.Bin):
             uri = stream.external_url or f"https://www.youtube.com/watch?v={stream.yt_id}"
             app.activate_action("open_uri", GLib.Variant("s", uri))
             return
-        from ..player import PlayerPage
-        self.get_root().main_nav_view.push(
-            PlayerPage(self.meta, self.video, self.video_id, stream, from_start=from_start))
+        player_launcher.play_stream(app, self.meta, self.video, self.video_id, stream, from_start=from_start)
 
     @Gtk.Template.Callback()
     def on_setup(self, factory, list_item):

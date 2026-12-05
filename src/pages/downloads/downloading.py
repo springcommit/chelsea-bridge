@@ -3,7 +3,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, Gtk
 
-from ...integrations import models
+from ... import player_launcher
 from .download_row import DownloadRow
 
 
@@ -42,12 +42,8 @@ class DownloadingPage(Adw.Bin):
             position -= count
         return ""
 
-    def play(self, item: models.Download):
-        meta = models.Meta()
-        meta.update_data(id=Gio.File.new_for_path(item.path).get_uri(), type="other", name=item.title)
-        stream = models.Stream(name=item.title, url=item.path)
-        from ..player import PlayerPage
-        self.get_root().main_nav_view.push(PlayerPage(meta, None, meta.id, stream))
+    def play(self, item):
+        player_launcher.play_local(Gio.Application.get_default(), item.path, item.title)
 
     @Gtk.Template.Callback()
     def on_activate(self, listview, position):

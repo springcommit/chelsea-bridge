@@ -4,6 +4,7 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
+from ... import player_launcher
 from ...components import Hero, Row
 from ...formats import episode_code
 from ...integrations import models
@@ -196,8 +197,7 @@ class DetailsPage(Adw.NavigationPage):
         self.split_view.set_show_sidebar(True)
 
     def play_stream(self, video: models.Video | None, video_id: str, stream: models.Stream):
-        from ..player import PlayerPage
-        self.get_root().main_nav_view.push(PlayerPage(self.meta, video, video_id, stream))
+        player_launcher.play_stream(self.app, self.meta, video, video_id, stream)
 
     def show_toast(self, message: str):
         self.app.activate_action("show_toast", GLib.Variant("s", message))

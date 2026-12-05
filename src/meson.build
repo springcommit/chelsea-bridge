@@ -37,6 +37,7 @@ chelsea_sources = [
   'mpris.py',
   'passwords.py',
   'playback_memory.py',
+  'player_launcher.py',
   'profiles.py',
 ]
 
