@@ -2,7 +2,7 @@ import ctypes
 
 from gi.repository import GLib, Gtk
 
-from .video import GL_FRAMEBUFFER_BINDING, display_params, load_gl_function, mpv, proc_address_loader
+from .gl_context import GL_FRAMEBUFFER_BINDING, display_params, load_gl_function, mpv, proc_address_loader
 
 THUMB_OPTIONS = {
     "vo": "libmpv",
