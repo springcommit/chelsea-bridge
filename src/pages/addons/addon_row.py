@@ -1,5 +1,3 @@
-import asyncio
-
 from gi.repository import GObject, Gtk
 
 from ...integrations import models
@@ -11,9 +9,14 @@ class AddonRow(Gtk.Box):
 
     model = GObject.Property(type=models.Addon)
 
-    def __init__(self, page, **kwargs):
+    __gsignals__ = {
+        "configure-requested": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
+        "install-requested": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
+        "remove-requested": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
+    }
+
+    def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.page = page
         self.task = None
 
     @Gtk.Template.Callback()
@@ -26,14 +29,14 @@ class AddonRow(Gtk.Box):
 
     @Gtk.Template.Callback()
     def on_configure_clicked(self, button):
-        self.page.configure(self.model)
+        self.emit("configure-requested", self.model)
 
     @Gtk.Template.Callback()
     def on_action_clicked(self, button):
         addon = self.model
         if addon.installed:
-            asyncio.create_task(self.page.remove(addon))
+            self.emit("remove-requested", addon)
         elif addon.configuration_required:
-            self.page.configure(addon)
+            self.emit("configure-requested", addon)
         else:
-            asyncio.create_task(self.page.install(addon.transport_url, addon))
+            self.emit("install-requested", addon)

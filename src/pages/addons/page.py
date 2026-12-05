@@ -125,10 +125,21 @@ class AddonsPage(Adw.Bin):
             position -= count
         return ""
 
+    def _spawn(self, job):
+        task = asyncio.create_task(job)
+        task.add_done_callback(
+            lambda t: not t.cancelled() and t.exception()
+            and print(f"addons action failed: {t.exception()!r}")
+        )
+
     @Gtk.Template.Callback()
     def on_setup(self, factory, list_item):
         list_item.set_activatable(True)
-        list_item.set_child(AddonRow(self))
+        row = AddonRow()
+        row.connect("configure-requested", lambda _row, addon: self.configure(addon))
+        row.connect("install-requested", lambda _row, addon: self._spawn(self.install(addon.transport_url, addon)))
+        row.connect("remove-requested", lambda _row, addon: self._spawn(self.remove(addon)))
+        list_item.set_child(row)
 
     @Gtk.Template.Callback()
     def on_bind(self, factory, list_item):

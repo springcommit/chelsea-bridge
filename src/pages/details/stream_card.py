@@ -14,13 +14,17 @@ class StreamCard(Gtk.Box):
     more_button = Gtk.Template.Child()
     stream_menu = Gtk.Template.Child()
 
-    def __init__(self, view, **kwargs):
+    __gsignals__ = {
+        "action-requested": (GObject.SignalFlags.RUN_FIRST, None, (str, object)),
+    }
+
+    def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.more_button.set_create_popup_func(self.on_create_popup)
         group = Gio.SimpleActionGroup()
         for name in ACTIONS:
             action = Gio.SimpleAction.new(name, None)
-            action.connect("activate", lambda action, value, name=name: view.on_stream_action(name, self.stream))
+            action.connect("activate", lambda action, value, name=name: self.emit("action-requested", name, self.stream))
             group.add_action(action)
         self.insert_action_group("stream", group)
 

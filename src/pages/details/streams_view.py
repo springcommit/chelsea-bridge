@@ -129,7 +129,9 @@ class StreamsView(Adw.Bin):
     @Gtk.Template.Callback()
     def on_setup(self, factory, list_item):
         list_item.set_activatable(True)
-        list_item.set_child(StreamCard(self))
+        card = StreamCard()
+        card.connect("action-requested", lambda _card, name, stream: self.on_stream_action(name, stream))
+        list_item.set_child(card)
 
     @Gtk.Template.Callback()
     def on_bind(self, factory, list_item):
