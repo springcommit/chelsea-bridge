@@ -5,6 +5,7 @@ player_sources = [
   'gl_context.py',
   'options.py',
   'page.py',
+  'playlist.py',
   'segments.py',
   'stream_session.py',
   'thumbnail.py',

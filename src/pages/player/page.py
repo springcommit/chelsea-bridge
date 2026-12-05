@@ -18,6 +18,7 @@ from .bindings import (
     nonrepeatable_keys,
 )
 from .options import OptionsButton
+from .playlist import EpisodeNavigator
 from .segments import chapter_segments, introdb_segments
 from .stream_session import END_MARGIN_S, StreamSession
 from .thumbnail import ThumbPreview
@@ -106,10 +107,11 @@ class PlayerPage(Adw.NavigationPage):
         self.meta = meta
         self.video = video
         self.video_id = video_id
-        self.episodes = list(meta.videos) if meta.is_series else []
         self.tracked = not meta.id.startswith(("magnet:", "http://", "https://", "file://"))
+        episodes = list(meta.videos) if meta.is_series else []
         self.session = StreamSession(
             self.integration, self.engine, app.start_engine, meta.type, video_id, stream, self.tracked)
+        self.playlist = EpisodeNavigator(episodes, video, video_id)
 
         self.position = 0.0
         self.duration = 0.0
@@ -367,11 +369,10 @@ class PlayerPage(Adw.NavigationPage):
             title = self.meta.name
         self.set_title(title)
         self.title_widget.set_title(title)
-        index = self.episode_index()
-        self.previous_btn.set_visible(bool(self.episodes))
-        self.next_btn.set_visible(bool(self.episodes))
-        self.previous_btn.set_sensitive(index is not None and index > 0)
-        self.next_btn.set_sensitive(index is not None and index + 1 < len(self.episodes))
+        self.previous_btn.set_visible(self.playlist.has_episodes)
+        self.next_btn.set_visible(self.playlist.has_episodes)
+        self.previous_btn.set_sensitive(self.playlist.can_previous)
+        self.next_btn.set_sensitive(self.playlist.can_next)
 
 
     async def start(self):
@@ -517,27 +518,6 @@ class PlayerPage(Adw.NavigationPage):
         return GLib.SOURCE_CONTINUE
 
 
-    def episode_index(self):
-        for index, video in enumerate(self.episodes):
-            if video.id == self.video_id:
-                return index
-        return None
-
-    async def pick_stream(self, video: models.Video) -> models.Stream | None:
-        fallback = None
-        same_source = None
-        async for source, streams in self.integration.iterStreams(self.meta.type, video.id):
-            for stream in streams:
-                if stream.is_external:
-                    continue
-                if self.session.stream.binge_group and stream.binge_group == self.session.stream.binge_group:
-                    return stream
-                if same_source is None and stream.source_id == self.session.stream.source_id:
-                    same_source = stream
-                if fallback is None:
-                    fallback = stream
-        return same_source or fallback
-
     async def switch_episode(self, video: models.Video):
         if self.switching:
             return
@@ -547,6 +527,7 @@ class PlayerPage(Adw.NavigationPage):
         self.session.stop_stream()
         self.video = video
         self.video_id = video.id
+        self.playlist.set_current(video)
         self.position = self.duration = self.last_saved = 0.0
         self.up_next_done = False
         self.up_next.close()
@@ -556,7 +537,8 @@ class PlayerPage(Adw.NavigationPage):
         self.update_progress(0)
         self.set_status(_("Looking for Streams"))
         try:
-            stream = await self.pick_stream(video)
+            stream = await self.playlist.pick_stream(
+                self.integration, self.meta.type, video, self.session.stream)
             if stream is None:
                 self.set_error(_("No Streams Found"), _("No addon has a stream for this episode"))
                 return
@@ -566,12 +548,12 @@ class PlayerPage(Adw.NavigationPage):
             self.switching = False
 
     def play_episode(self, offset: int):
-        index = self.episode_index()
-        if index is None or not (0 <= index + offset < len(self.episodes)):
+        target = self.playlist.episode_at(offset)
+        if target is None:
             return
         if self.task:
             self.task.cancel()
-        self.task = asyncio.create_task(self.switch_episode(self.episodes[index + offset]))
+        self.task = asyncio.create_task(self.switch_episode(target))
 
 
     def setup_time_tooltip(self):
@@ -855,17 +837,13 @@ class PlayerPage(Adw.NavigationPage):
             return
         self.position = self.duration
         self.save_progress()
-        index = self.episode_index()
-        if index is not None and index + 1 < len(self.episodes):
+        if self.playlist.can_next:
             self.play_episode(1)
         else:
             self.show_ui(stay=True)
 
     def next_episode(self) -> models.Video | None:
-        index = self.episode_index()
-        if index is not None and index + 1 < len(self.episodes):
-            return self.episodes[index + 1]
-        return None
+        return self.playlist.next_episode()
 
     def update_skip(self, position: float):
         segment = None
