@@ -27,8 +27,7 @@ class HomePage(Adw.Bin):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         app = Gio.Application.get_default()
-        self.stremio = app.stremio
-        self.jellyfin = app.jellyfin
+        self.media = app.media
         self.continue_row = Row(_("Continue Watching"), get_meta=lambda item: item.meta,
                                 item_type=models.LibraryItem)
         self.next_up_row = Row(_("Next Up"), get_meta=lambda item: item.meta, item_type=models.LibraryItem)
@@ -40,33 +39,24 @@ class HomePage(Adw.Bin):
         self.limiter = asyncio.Semaphore(MAX_CONCURRENT)
         GLib.timeout_add_seconds(CAROUSEL_INTERVAL_S, self.advance_carousel)
 
-        self.stremio.connect("notify::addons-revision", lambda *args: self.reload())
-        self.stremio.connect("notify::library-revision", lambda *args: self.update_continue())
-        self.stremio.connect("notify::ready", lambda *args: self.reload())
-        self.jellyfin.connect("notify::ready", lambda *args: self.reload())
-        self.jellyfin.connect("notify::library-revision", lambda *args: self.update_continue())
-        self.jellyfin.connect("notify::catalog-revision", lambda *args: self.on_downloads_changed())
+        for source in self.media.sources:
+            source.connect("notify::ready", lambda *args: self.reload())
+            source.connect("notify::library-revision", lambda *args: self.update_continue())
+            source.connect("notify::catalog-revision",
+                           lambda src, *args: self.on_source_catalogs_changed(src))
         self.reload()
 
     def update_continue(self):
-        newest_first = self.stremio.continueWatching() + self.jellyfin.continueWatching()
-        newest_first.sort(key=lambda item: item.last_watched, reverse=True)
-        items = []
-        seen = set()
-        for item in newest_first:
-            key = item.imdb_id or item.id
-            if key not in seen:
-                seen.add(key)
-                items.append(item)
+        items = self.media.continue_watching()
         self.continue_row.set_items(items)
-        next_up = self.jellyfin.nextUp()
+        next_up = self.media.next_up()
         self.next_up_row.set_items(next_up)
         self.next_up_row.set_visible(bool(next_up))
         self.continue_row.set_visible(bool(items))
         self.update_page()
 
     def update_page(self):
-        if not self.stremio.ready:
+        if not self.media.primary.ready:
             self.stack.set_visible_child_name("loading")
         elif self.rows or self.continue_row.get_visible() or self.next_up_row.get_visible():
             self.stack.set_visible_child_name("home")
@@ -99,10 +89,10 @@ class HomePage(Adw.Bin):
         return hero
 
     def make_row(self, catalog):
-        from_jellyfin = catalog.source_id == "jellyfin"
-        row = Row(catalog_title(catalog), show_all=not from_jellyfin)
+        integration = self.media.for_catalog(catalog)
+        row = Row(catalog_title(catalog), show_all=integration.supports_see_all)
         row.catalog = catalog
-        row.integration = self.jellyfin if from_jellyfin else self.stremio
+        row.integration = integration
         row.task = None
         row.set_loading()
         row.connect("see-all", self.on_see_all)
@@ -110,12 +100,11 @@ class HomePage(Adw.Bin):
 
     def reload(self):
         self.update_continue()
-        if not self.stremio.ready:
+        if not self.media.primary.ready:
             return
-        downloaded = self.jellyfin.boardCatalogs()
-        catalogs = downloaded + self.stremio.boardCatalogs()
-        featured = self.stremio.boardCatalogs()[:1]
-        featured_key = featured[0].key if featured else None
+        catalogs = self.media.board_catalogs()
+        featured = self.media.featured_catalog()
+        featured_key = featured.key if featured is not None else None
 
         existing = {row.catalog.key: row for row in self.rows}
         rows = []
@@ -147,10 +136,12 @@ class HomePage(Adw.Bin):
                 self.sync_carousel(list(row.store) if row is not None else [])
         self.update_page()
 
-    def on_downloads_changed(self):
+    def on_source_catalogs_changed(self, source):
         self.reload()
+        if source is self.media.primary:
+            return
         for row in self.rows:
-            if row.integration is self.jellyfin and row.task is None:
+            if row.integration is source and row.task is None:
                 row.task = asyncio.create_task(self.load_row(row))
 
     async def load_row(self, row):

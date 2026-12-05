@@ -7,7 +7,6 @@ from gi.repository import Adw, Gio, GLib, GObject, Gtk
 from ...components import Hero, Row
 from ...formats import episode_code
 from ...integrations import models
-from ...integrations.jellyfin import is_jellyfin
 from .fix_match_dialog import FixMatchDialog
 from .panel import EpisodesPanel
 
@@ -53,7 +52,7 @@ class DetailsPage(Adw.NavigationPage):
         app = Gio.Application.get_default()
         self.app = app
         self.settings = app.settings
-        self.integration = app.jellyfin if is_jellyfin(meta.id) else app.stremio
+        self.integration = app.media.for_meta(meta.id)
         self.play_task = None
         self.play_when_loaded = play
         self.task = None
@@ -67,7 +66,7 @@ class DetailsPage(Adw.NavigationPage):
         self.insert_action_group("panel", group)
         self.similar_row = None
         self.scroller.get_vadjustment().connect("notify::page-size", self.on_page_size_changed)
-        if is_jellyfin(meta.id):
+        if self.integration.supports_fix_match or self.integration.supports_trash:
             self.add_title_actions()
         self.load()
 
@@ -147,8 +146,8 @@ class DetailsPage(Adw.NavigationPage):
             self.stack.set_visible_child_name("error")
             return
         self.hero.load_images()
-        self.panel.set_meta(self.meta)
-        if is_jellyfin(self.meta.id):
+        self.panel.set_meta(self.meta, self.integration)
+        if self.integration.supports_similar:
             self.integration.runInBackground(self.load_similar())
         self.panel_title = _("Episodes") if self.meta.is_series else _("Streams")
         self.update_play_label()

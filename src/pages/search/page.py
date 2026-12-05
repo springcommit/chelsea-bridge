@@ -6,7 +6,6 @@ from ... import actions
 from ...components import Row, links
 from ...formats import catalog_title
 from ...components.link_opener import dialog_for
-from ...integrations.jellyfin import is_jellyfin
 
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/search/page.ui')
@@ -20,12 +19,11 @@ class SearchPage(Adw.Bin):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         app = Gio.Application.get_default()
-        self.stremio = app.stremio
-        self.jellyfin = app.jellyfin
+        self.media = app.media
         self.task = None
         self.query = ""
-        self.stremio.connect("notify::addons-revision", lambda *args: self.search_again())
-        self.jellyfin.connect("notify::catalog-revision", lambda *args: self.search_again())
+        for source in self.media.sources:
+            source.connect("notify::catalog-revision", lambda *args: self.search_again())
 
     def search_again(self):
         query, self.query = self.query, ""
@@ -67,7 +65,7 @@ class SearchPage(Adw.Bin):
             return
 
         rows = []
-        for catalog in self.jellyfin.searchCatalogs() + self.stremio.searchCatalogs():
+        for catalog in self.media.search_catalogs():
             row = Row(catalog_title(catalog))
             row.catalog = catalog
             row.set_loading()
@@ -79,7 +77,7 @@ class SearchPage(Adw.Bin):
     async def search(self, query: str, rows: list):
         async def fill(row):
             try:
-                integration = self.jellyfin if is_jellyfin(row.catalog.base_url) else self.stremio
+                integration = self.media.for_catalog(row.catalog)
                 metas = await integration.search(row.catalog, query)
             except asyncio.CancelledError:
                 raise

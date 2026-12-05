@@ -7,7 +7,6 @@ from ...languages import code_list
 from ...formats import duration_text, episode_code, rate_text
 from ...components.hero import HeroLogo
 from ...integrations import EngineError, models
-from ...integrations.jellyfin import is_jellyfin
 from .advisory import AdvisoryOverlay, content_warnings
 from .bindings import MOUSE_BUTTONS, build_bindings, key_combo, nonrepeatable_keys
 from .options import OptionsButton
@@ -102,7 +101,7 @@ class PlayerPage(Adw.NavigationPage):
         app = Gio.Application.get_default()
         self.app = app
         self.settings = app.settings
-        self.integration = app.jellyfin if is_jellyfin(meta.id) else app.stremio
+        self.integration = app.media.for_meta(meta.id)
         self.engine = app.engine
         self.meta = meta
         self.video = video

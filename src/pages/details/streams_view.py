@@ -6,7 +6,6 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from ...formats import episode_label
 from ...integrations import models
-from ...integrations.jellyfin import is_jellyfin
 from ...media_paths import magnet_uri
 from .stream_card import StreamCard
 
@@ -23,21 +22,21 @@ class StreamsView(Adw.Bin):
     stack = Gtk.Template.Child()
     list = Gtk.Template.Child()
 
-    def __init__(self, meta: models.Meta, video: models.Video | None = None, **kwargs):
+    def __init__(self, meta: models.Meta, video: models.Video | None = None, integration=None, **kwargs):
         super().__init__(**kwargs)
         self.meta = meta
         self.video = video
         self.video_id = video.id if video is not None else (meta.default_video_id or meta.id)
         app = Gio.Application.get_default()
-        self.integration = app.jellyfin if is_jellyfin(meta.id) else app.stremio
-        self.group_by_source = Gio.Application.get_default().settings.get_boolean("group-streams")
+        self.integration = integration or app.media.for_meta(meta.id)
+        self.group_by_source = app.settings.get_boolean("group-streams")
         self.sources = []
 
         self.store = Gio.ListStore(item_type=models.Stream)
         self.filter = Gtk.CustomFilter.new(self.filter_func)
         self.model = Gtk.NoSelection(model=Gtk.FilterListModel(model=self.store, filter=self.filter))
         self.list.set_model(self.model)
-        self.addons_handler = app.stremio.connect("notify::addons-revision", lambda *args: self.reload())
+        self.catalog_handler = self.integration.connect("notify::catalog-revision", lambda *args: self.reload())
         self.task = asyncio.create_task(self.load())
 
     def cancel(self):
@@ -47,14 +46,12 @@ class StreamsView(Adw.Bin):
 
     def do_unrealize(self):
         self.cancel()
-        if self.addons_handler:
-            Gio.Application.get_default().stremio.disconnect(self.addons_handler)
-            self.addons_handler = 0
+        if self.catalog_handler:
+            self.integration.disconnect(self.catalog_handler)
+            self.catalog_handler = 0
         Adw.Bin.do_unrealize(self)
 
     def reload(self):
-        if self.integration is not Gio.Application.get_default().stremio:
-            return
         self.cancel()
         self.store.remove_all()
         self.sources = []

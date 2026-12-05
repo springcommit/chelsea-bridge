@@ -6,7 +6,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from ...components import links
 from ...components.link_dialog import LinkDialog
 from ...integrations import models
-from ...integrations.endpoints import addonBase, isAddonLink
+from ...integrations.endpoints import isAddonLink
 from .addon_row import AddonRow
 
 
@@ -113,7 +113,7 @@ class AddonsPage(Adw.Bin):
         self.toast(_("Removed {}").format(addon.name))
 
     def configure(self, addon):
-        uri = addonBase(addon.transport_url) + "/configure"
+        uri = self.stremio.configureUrl(addon)
         Gio.Application.get_default().activate_action("open_uri", GLib.Variant("s", uri))
 
 

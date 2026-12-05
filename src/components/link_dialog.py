@@ -4,8 +4,6 @@ from urllib.parse import urlparse
 
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
-from ..integrations.endpoints import addonBase
-
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/components/link_dialog.ui')
 class LinkDialog(Adw.Dialog):
@@ -92,7 +90,7 @@ class LinkDialog(Adw.Dialog):
         self.stack.set_visible_child_name("action")
 
     def configure(self):
-        uri = addonBase(self.addon.transport_url) + "/configure"
+        uri = self.stremio.configureUrl(self.addon)
         self.app.activate_action("open_uri", GLib.Variant("s", uri))
 
     async def install(self):

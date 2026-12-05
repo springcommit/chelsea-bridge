@@ -3,17 +3,17 @@ from gettext import gettext as _
 from gi.repository import Adw, Gio, Gtk
 
 from ...integrations import models
-from ...integrations.jellyfin import is_jellyfin
 from .episode_row import EpisodeRow
 from .streams_view import StreamsView
 
 
-def streams_page(meta: models.Meta, video: models.Video | None, root: bool) -> Adw.NavigationPage:
+def streams_page(meta: models.Meta, video: models.Video | None, root: bool,
+                 integration=None) -> Adw.NavigationPage:
     title = (video.title or _("Episode {}").format(video.episode)) if video is not None else _("Streams")
     header = Adw.HeaderBar(show_back_button=not root)
     toolbar = Adw.ToolbarView()
     toolbar.add_top_bar(header)
-    toolbar.set_content(StreamsView(meta, video))
+    toolbar.set_content(StreamsView(meta, video, integration=integration))
     return Adw.NavigationPage(title=title, tag="streams", child=toolbar)
 
 
@@ -30,18 +30,18 @@ class EpisodesPanel(Adw.Bin):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.app = Gio.Application.get_default()
-        self.integration = self.app.stremio
+        self.integration = self.app.media.primary
         self.meta = None
         self.seasons = []
 
-    def set_meta(self, meta: models.Meta):
+    def set_meta(self, meta: models.Meta, integration=None):
         self.meta = meta
-        self.integration = self.app.jellyfin if is_jellyfin(meta.id) else self.app.stremio
+        self.integration = integration or self.app.media.for_meta(meta.id)
         if meta.is_series:
             self.fill_seasons()
             self.nav.replace([self.episodes_page])
         else:
-            self.nav.replace([streams_page(meta, None, root=True)])
+            self.nav.replace([streams_page(meta, None, root=True, integration=self.integration)])
 
     def fill_seasons(self):
         videos = list(self.meta.videos)
@@ -73,7 +73,7 @@ class EpisodesPanel(Adw.Bin):
             return
         self.nav.pop_to_tag("episodes")
         if video is not None:
-            self.nav.push(streams_page(self.meta, video, root=False))
+            self.nav.push(streams_page(self.meta, video, root=False, integration=self.integration))
 
     @Gtk.Template.Callback()
     def on_season_changed(self, dropdown, pspec):

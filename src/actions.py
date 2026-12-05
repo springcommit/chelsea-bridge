@@ -3,7 +3,6 @@ from gettext import gettext as _
 from gi.repository import Adw, Gtk
 
 from .integrations import IntegrationError
-from .integrations.jellyfin import is_jellyfin
 
 
 def get_window(app):
@@ -75,7 +74,7 @@ def open_uri(app, uri: str):
 
 
 def open_link(app, uri: str):
-    target = app.stremio.parseLink(uri)
+    target = app.media.parse_link(uri)
     if target is None:
         show_toast(app, _("Chelsea can't open this link"))
         return None
@@ -116,7 +115,7 @@ def play_link(app, link, file=None):
 
 async def show_meta(app, meta_type: str, meta_id: str, play: bool = False):
     from .pages.details import DetailsPage
-    integration = app.jellyfin if is_jellyfin(meta_id) else app.stremio
+    integration = app.media.for_meta(meta_id)
     meta = integration.getModel('Meta', (meta_type, meta_id))
     if meta is None:
         try:

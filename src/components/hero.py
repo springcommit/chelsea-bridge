@@ -3,7 +3,6 @@ from gettext import gettext as _
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk
 
 from ..integrations import models
-from ..integrations.jellyfin import is_jellyfin
 
 
 MAX_PEOPLE = 6
@@ -141,10 +140,15 @@ class Hero(Gtk.Overlay):
     def on_play_clicked(self, button):
         self.emit("play")
 
+    def _integration(self, meta_id: str | None = None):
+        if meta_id is None:
+            meta_id = self.model.id if self.model is not None else ""
+        return Gio.Application.get_default().media.for_meta(meta_id or "")
+
     @Gtk.Template.Callback()
     def on_library_clicked(self, button):
-        stremio = Gio.Application.get_default().stremio
-        stremio.runInBackground(stremio.setInLibrary(self.model, not self.model.in_library))
+        integration = self._integration()
+        integration.runInBackground(integration.setInLibrary(self.model, not self.model.in_library))
 
     @Gtk.Template.Callback()
     def on_trailer_clicked(self, button):
@@ -154,11 +158,11 @@ class Hero(Gtk.Overlay):
 
     @Gtk.Template.Callback()
     def library_visible(self, obj, compact, meta_id):
-        return not compact and not is_jellyfin(meta_id or "")
+        return not compact and self._integration(meta_id).supports_library
 
     @Gtk.Template.Callback()
     def compact_library_visible(self, obj, compact, meta_id):
-        return compact and not is_jellyfin(meta_id or "")
+        return compact and self._integration(meta_id).supports_library
 
     @Gtk.Template.Callback()
     def trailer_visible(self, obj, compact, trailer):
