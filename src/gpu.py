@@ -12,8 +12,8 @@ def nvidia_available() -> bool:
     return os.path.exists('/dev/nvidia0') and any(glob.glob(pattern) for pattern in NVIDIA_EGL_VENDORS)
 
 
-def prefer_nvidia_gpu(settings) -> None:
-    if not settings.get_boolean('prefer-discrete-gpu'):
+def prefer_nvidia_gpu(enabled: bool) -> None:
+    if not enabled:
         return
     if any(name in os.environ for name in GPU_OVERRIDES) or not nvidia_available():
         return

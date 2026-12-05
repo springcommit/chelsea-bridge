@@ -300,5 +300,5 @@ class ChelseaApplication(Adw.Application):
 
 def main(version: str) -> int:
     faulthandler.enable()
-    prefer_nvidia_gpu(Gio.Settings(schema_id=APPLICATION_ID))
+    prefer_nvidia_gpu(Gio.Settings(schema_id=APPLICATION_ID).get_boolean('prefer-discrete-gpu'))
     return ChelseaApplication(version).run(sys.argv)
