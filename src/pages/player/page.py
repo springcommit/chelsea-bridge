@@ -19,6 +19,7 @@ from .bindings import (
 )
 from .options import OptionsButton
 from .playlist import EpisodeNavigator
+from .progress import ProgressTracker
 from .segments import chapter_segments, introdb_segments
 from .stream_session import END_MARGIN_S, StreamSession
 from .thumbnail import ThumbPreview
@@ -109,9 +110,12 @@ class PlayerPage(Adw.NavigationPage):
         self.video_id = video_id
         self.tracked = not meta.id.startswith(("magnet:", "http://", "https://", "file://"))
         episodes = list(meta.videos) if meta.is_series else []
+
         self.session = StreamSession(
             self.integration, self.engine, app.start_engine, meta.type, video_id, stream, self.tracked)
         self.playlist = EpisodeNavigator(episodes, video, video_id)
+        self.progress = ProgressTracker(
+            self.integration, app.playback_memory, self.settings, meta, video_id, self.tracked, from_start)
 
         self.position = 0.0
         self.duration = 0.0
@@ -125,7 +129,6 @@ class PlayerPage(Adw.NavigationPage):
         self.switching = False
         self.window_fitted = False
         self.resize_animations = []
-        self.memory = app.playback_memory
         self.segments = []
         self.segments_from_introdb = False
         self.current_segment = None
@@ -141,7 +144,6 @@ class PlayerPage(Adw.NavigationPage):
         self.inhibit_cookie = 0
         self.window = None
         self.window_handlers = []
-        self.last_saved = 0.0
         self.last_motion = None
         self.last_progress_motion = None
         self.syncing_volume = False
@@ -175,7 +177,7 @@ class PlayerPage(Adw.NavigationPage):
             options["slang"] = self.settings.get_string("subtitle-language")
         if self.settings.get_boolean("audio-passthrough"):
             options["audio_spdif"] = PASSTHROUGH_CODECS
-        options.update(self.remembered_tracks())
+        options.update(self.progress.remembered_mpv_tracks())
         self.video_widget = MpvVideo(**options)
         self.video_widget.connect("property-changed", self.on_property_changed)
         self.video_widget.connect("end-file", self.on_end_file)
@@ -209,20 +211,6 @@ class PlayerPage(Adw.NavigationPage):
         self.update_track_menus()
         self.update_volume_icon()
         self.set_status(_("Opening Stream"))
-
-    def remembered_tracks(self) -> dict:
-        if not self.tracked:
-            return {}
-        options = {}
-        audio = self.memory.track(self.meta.id, "audio")
-        subtitle = self.memory.track(self.meta.id, "subtitle")
-        if audio:
-            options["alang"] = audio
-        if subtitle == "no":
-            options["sid"] = "no"
-        elif subtitle:
-            options["slang"] = subtitle
-        return options
 
     def setup_actions(self):
         self.actions = Gio.SimpleActionGroup()
@@ -374,7 +362,6 @@ class PlayerPage(Adw.NavigationPage):
         self.previous_btn.set_sensitive(self.playlist.can_previous)
         self.next_btn.set_sensitive(self.playlist.can_next)
 
-
     async def start(self):
         try:
             url = await self.session.resolve_url(on_status=self.set_status)
@@ -385,7 +372,7 @@ class PlayerPage(Adw.NavigationPage):
             return
         if self.closed:
             return
-        start = self.resume_position()
+        start = self.progress.resume_position()
         self.set_status(_("Loading"))
         self.window_fitted = False
         self.video_widget.play(url, start=start, headers=self.session.stream.headers)
@@ -425,10 +412,6 @@ class PlayerPage(Adw.NavigationPage):
         if warnings and not self.closed:
             await self.advisory_overlay.show_warnings(warnings)
 
-    def remember_stream(self):
-        if self.tracked and self.settings.get_boolean("instant-resume"):
-            self.memory.remember_stream(self.meta.id, self.video_id, self.session.stream)
-
     def handle_stream_error(self, detail: str):
         action, value = self.session.decide_error_recovery(detail, self.position)
         self.apply_recovery(action, value)
@@ -438,10 +421,10 @@ class PlayerPage(Adw.NavigationPage):
             self.set_status(_("Reconnecting"))
             self.video_widget.play(self.session.url, start=value, headers=self.session.stream.headers)
         elif action == "failover":
-            self.memory.forget_stream(self.meta.id)
+            self.progress.forget_stream()
             self.task = asyncio.create_task(self.try_next_stream(value))
         elif action == "error":
-            self.memory.forget_stream(self.meta.id)
+            self.progress.forget_stream()
             self.set_error(_("Could Not Play This Stream"), value)
 
     async def try_next_stream(self, detail: str):
@@ -453,14 +436,6 @@ class PlayerPage(Adw.NavigationPage):
             return
         self.session.stream = stream
         await self.start()
-
-    def resume_position(self) -> float:
-        if not self.tracked or self.from_start:
-            return 0.0
-        item = self.integration.libraryItem(self.meta.id)
-        if item and item.video_id == self.video_id and item.time_offset > 0:
-            return item.time_offset / 1000
-        return 0.0
 
     async def add_addon_subtitles(self):
         if not self.tracked:
@@ -504,19 +479,12 @@ class PlayerPage(Adw.NavigationPage):
         self.load_addon_subtitle(value.get_int32())
 
     def save_progress(self):
-        if not self.tracked:
-            return
-        if self.duration <= 0 or self.position <= 0 or abs(self.position - self.last_saved) < 1:
-            return
-        self.last_saved = self.position
-        self.integration.runInBackground(
-            self.integration.saveProgress(self.meta, self.video_id, self.position, self.duration))
+        self.progress.save(self.position, self.duration)
 
     def on_save_tick(self):
         if not self.paused:
             self.save_progress()
         return GLib.SOURCE_CONTINUE
-
 
     async def switch_episode(self, video: models.Video):
         if self.switching:
@@ -528,7 +496,8 @@ class PlayerPage(Adw.NavigationPage):
         self.video = video
         self.video_id = video.id
         self.playlist.set_current(video)
-        self.position = self.duration = self.last_saved = 0.0
+        self.progress.set_video(video.id)
+        self.position = self.duration = 0.0
         self.up_next_done = False
         self.up_next.close()
         self.skip_button.set_visible(False)
@@ -678,7 +647,7 @@ class PlayerPage(Adw.NavigationPage):
     def on_playback_restart(self, widget):
         if self.opening:
             print(f"player: hwdec {widget.get('hwdec-current', 'unknown') or 'no'}")
-            self.remember_stream()
+            self.progress.remember_stream(self.session.stream)
             if not self.advisory_done:
                 asyncio.create_task(self.show_advisory())
         self.opening = False
@@ -1030,22 +999,10 @@ class PlayerPage(Adw.NavigationPage):
     def on_track_selected(self, action, value):
         action.set_state(value)
         prop = {"audio": "aid", "subtitle": "sid", "video": "vid"}[action.get_name()]
-        self.remember_track_choice(action.get_name(), value.get_string())
+        self.progress.remember_track(action.get_name(), value.get_string(), self.tracks)
         if prop == "sid" and value.get_string() != "no":
             self.video_widget.set("sub-visibility", True)
         self.video_widget.set_track(prop, value.get_string())
-
-    def remember_track_choice(self, kind: str, track_id: str):
-        if not self.tracked or kind not in ("audio", "subtitle"):
-            return
-        if track_id == "no":
-            self.memory.remember_track(self.meta.id, kind, "no")
-            return
-        track_type = "audio" if kind == "audio" else "sub"
-        for track in self.tracks:
-            if str(track.get("id")) == track_id and track.get("type") == track_type and track.get("lang"):
-                self.memory.remember_track(self.meta.id, kind, track["lang"])
-                return
 
     def update_volume_icon(self):
         volume = self.volume_scale_adj.get_value()
