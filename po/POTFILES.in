@@ -12,6 +12,7 @@ src/components/grid.py
 src/components/hero.blp
 src/components/link_dialog.blp
 src/components/hero.py
+src/components/language_row.py
 src/components/link_dialog.py
 src/components/magnet_dialog.blp
 src/components/magnet_dialog.py

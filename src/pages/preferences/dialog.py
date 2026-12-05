@@ -6,8 +6,8 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from ... import profiles
 from ...components.avatars import load_avatar
 from ...components.download_location import choose_folder, folder_label
+from ...components.language_row import setup_language_row
 from ...gpu import nvidia_available
-from ...languages import setup_language_row
 from .crop_dialog import CropDialog
 
 

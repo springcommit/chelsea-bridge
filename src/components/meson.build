@@ -11,6 +11,7 @@ component_sources = [
   'grid.py',
   'hero.py',
   'history_controls.py',
+  'language_row.py',
   'link_dialog.py',
   'links.py',
   'magnet_dialog.py',

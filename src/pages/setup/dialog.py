@@ -5,8 +5,8 @@ from gi.repository import Adw, Gio, Gtk
 
 from ... import profiles
 from ...components.download_location import choose_folder, folder_label
+from ...components.language_row import setup_language_row
 from ...integrations import IntegrationError, LoginFailed
-from ...languages import setup_language_row
 
 PROFILES = ("soft", "balanced", "fast")
 
