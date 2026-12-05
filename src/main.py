@@ -17,11 +17,12 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from . import actions, profiles
 from .constants import APPLICATION_ID, DONATE_URL, NAME, RESOURCE_PATH, WEBSITE
+from .downloads import Downloads
+from .gpu import prefer_nvidia_gpu
 from .integrations import Images, Jellyfin, LoginFailed, MediaHub, Nuvio, Stremio
 from .media_paths import has_videos
-from . import profiles
-from .gpu import prefer_nvidia_gpu
 from .mpris import MPRIS
 from .passwords import Secrets
 from .playback_memory import PlaybackMemory
@@ -47,7 +48,7 @@ class ChelseaApplication(Adw.Application):
         self.player_page = None
         self.pending_link = ''
         self.last_refresh = 0.0
-        from .downloads import Downloads
+        self.refresh_source = 0
         self.downloads = Downloads(self.settings, self.engine, self.start_engine)
         self.downloads.connect('finished', self.on_download_finished)
         self.jellyfin = Jellyfin(self.settings)
@@ -63,6 +64,7 @@ class ChelseaApplication(Adw.Application):
                            ['<control>question', '<control>slash'])
         self.create_action('about', self.on_about_action)
         self.create_action('donate', self.on_donate_action)
+        actions.register_actions(self)
 
     def select_profile(self, profile: dict) -> None:
         self.settings.set_string('last-profile', profile['id'])
@@ -81,8 +83,7 @@ class ChelseaApplication(Adw.Application):
             if self.window is not None:
                 self.window.show_profiles()
                 self.window.toast(str(error))
-                from .pages.setup import SetupDialog
-                SetupDialog(login_only=True, email=profile.get('email', '')).present(self.window)
+                actions.sign_in(self, email=profile.get('email', ''))
         except Exception as error:
             print(f'[chelsea] starting {self.stremio.display_name} failed: {error}')
             self.stremio.ready = True
@@ -103,7 +104,8 @@ class ChelseaApplication(Adw.Application):
 
     def watch_window(self, window):
         window.connect('notify::is-active', self.on_window_active)
-        GLib.timeout_add_seconds(REFRESH_INTERVAL, self.on_refresh_tick)
+        if not self.refresh_source:
+            self.refresh_source = GLib.timeout_add_seconds(REFRESH_INTERVAL, self.on_refresh_tick)
 
     def on_window_active(self, window, pspec):
         if window.is_active():
@@ -177,7 +179,7 @@ class ChelseaApplication(Adw.Application):
     def open_pending_link(self) -> None:
         if not self.pending_link or self.window is None:
             return
-        if self.window.window_stack.get_visible_child_name() != 'main' or not self.stremio.ready:
+        if not self.window.is_main_visible() or not self.stremio.ready:
             return
         link, self.pending_link = self.pending_link, ''
         self.activate_action('open_link', GLib.Variant('s', link))
@@ -192,10 +194,16 @@ class ChelseaApplication(Adw.Application):
         return self.window
 
     def on_window_closed(self, window) -> bool:
+        if self.refresh_source:
+            GLib.source_remove(self.refresh_source)
+            self.refresh_source = 0
         self.window = None
         return False
 
     def do_shutdown(self) -> None:
+        if self.refresh_source:
+            GLib.source_remove(self.refresh_source)
+            self.refresh_source = 0
         if self.player_page is not None:
             self.player_page.close_player()
         self.media.close()

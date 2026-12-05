@@ -1,6 +1,7 @@
+import asyncio
 from gettext import gettext as _
 
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, GLib, Gtk
 
 from .integrations import IntegrationError
 
@@ -10,10 +11,7 @@ def get_window(app):
 
 
 def switch_page(app, name: str):
-    window = get_window(app)
-    if window.main_nav_view.get_visible_page().get_tag() != "main":
-        window.main_nav_view.pop_to_tag("main")
-    window.main_stack.set_visible_child_name(name)
+    get_window(app).show_tab(name)
 
 
 def open_home_page(app):
@@ -38,21 +36,21 @@ def open_addons_page(app):
 
 def open_search_page(app):
     switch_page(app, 'search')
-    get_window(app).search_page.focus_entry()
+    get_window(app).focus_search()
 
 
 def search_for(app, text: str):
     switch_page(app, 'search')
-    get_window(app).search_page.search_for(text)
+    get_window(app).search_for(text)
 
 
 def show_catalog(app, key: str):
     switch_page(app, 'discover')
-    get_window(app).discover_page.select_catalog(key)
+    get_window(app).select_catalog(key)
 
 
 def show_page(app, page: Adw.NavigationPage):
-    get_window(app).main_nav_view.push(page)
+    get_window(app).push_page(page)
 
 
 def show_dialog(app, dialog: Adw.Dialog):
@@ -60,13 +58,7 @@ def show_dialog(app, dialog: Adw.Dialog):
 
 
 def show_toast(app, message: str):
-    window = get_window(app)
-    if window.window_stack.get_visible_child_name() != "main":
-        window.toast(message)
-        return
-    toast_overlay = window.toast_overlay
-    toast_overlay.dismiss_all()
-    toast_overlay.add_toast(Adw.Toast(title=message, timeout=3, use_markup=False))
+    get_window(app).show_toast(message)
 
 
 def open_uri(app, uri: str):
@@ -87,7 +79,7 @@ def open_link(app, uri: str):
         show_dialog(app, LinkDialog(Link("addon", target["url"])))
     elif page == "search":
         switch_page(app, "search")
-        get_window(app).search_page.search_for(target["query"])
+        get_window(app).search_for(target["query"])
     else:
         switch_page(app, page)
     return None
@@ -97,9 +89,9 @@ def switch_profile(app):
     get_window(app).show_profiles()
 
 
-def sign_in(app):
+def sign_in(app, email: str = ""):
     from .pages.setup import SetupDialog
-    show_dialog(app, SetupDialog(login_only=True))
+    show_dialog(app, SetupDialog(login_only=True, email=email))
 
 
 async def play_meta(app, meta_type: str, meta_id: str):
@@ -117,3 +109,46 @@ async def show_meta(app, meta_type: str, meta_id: str, play: bool = False):
             show_toast(app, str(error))
             return
     show_page(app, DetailsPage(meta, play=play))
+
+
+def register_action(app, callback, shortcuts: list | None = None, parameter_type: str = "s"):
+    shortcuts = shortcuts or []
+
+    def call_action(action, variant):
+        if variant is None:
+            result = callback(app)
+        else:
+            value = variant.unpack()
+            result = callback(app, *value) if isinstance(value, tuple) else callback(app, value)
+        if asyncio.iscoroutine(result):
+            task = asyncio.create_task(result)
+            task.add_done_callback(
+                lambda t: not t.cancelled() and t.exception()
+                and print(f"Action '{callback.__name__}' failed:", t.exception())
+            )
+
+    app.create_action(
+        name=callback.__name__,
+        callback=call_action,
+        shortcuts=shortcuts,
+        parameter_type=GLib.VariantType.new(parameter_type) if parameter_type else None,
+    )
+
+
+def register_actions(app):
+    register_action(app, show_meta, parameter_type="(ss)")
+    register_action(app, play_meta, parameter_type="(ss)")
+    register_action(app, show_catalog)
+    register_action(app, search_for)
+    register_action(app, switch_page)
+    register_action(app, show_toast)
+    register_action(app, open_uri)
+    register_action(app, open_link)
+    register_action(app, open_search_page, ['<control>f', '<control>k', '<alt>2'], parameter_type=None)
+    register_action(app, open_home_page, ['<alt>1'], parameter_type=None)
+    register_action(app, open_discover_page, ['<alt>4'], parameter_type=None)
+    register_action(app, open_library_page, ['<control>l', '<alt>3'], parameter_type=None)
+    register_action(app, open_addons_page, ['<alt>6'], parameter_type=None)
+    register_action(app, open_downloads_page, ['<alt>5'], parameter_type=None)
+    register_action(app, sign_in, parameter_type=None)
+    register_action(app, switch_profile, parameter_type=None)

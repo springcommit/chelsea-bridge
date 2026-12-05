@@ -105,7 +105,7 @@ class DetailsPage(Adw.NavigationPage):
         await self.integration.removeTitle(self.meta)
         self.app.downloads.forget_missing()
         self.show_toast(_("Moved {} to the trash").format(self.meta.name))
-        self.get_root().main_nav_view.pop()
+        self.get_root().pop_page()
 
     async def load_similar(self):
         try:

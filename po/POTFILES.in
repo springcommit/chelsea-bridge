@@ -3,6 +3,7 @@
 data/io.github.riyaniii.Chelsea.desktop.in
 data/io.github.riyaniii.Chelsea.gschema.xml
 data/io.github.riyaniii.Chelsea.metainfo.xml.in
+src/actions.py
 src/components/card.py
 src/components/donate.blp
 src/components/donate.py

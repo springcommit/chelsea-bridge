@@ -307,7 +307,7 @@ class PlayerPage(Adw.NavigationPage):
         self.started = True
         self.window = self.get_root()
         self.window.add_controller(self.keys)
-        self.popped_handler = self.window.main_nav_view.connect("popped", self.on_popped)
+        self.popped_handler = self.window.connect_page_popped(self.on_popped)
         self.window_handlers = [
             self.window.connect("notify::fullscreened", self.on_window_fullscreen_changed),
             self.window.connect("notify::is-active", self.on_window_active_changed),
@@ -323,7 +323,7 @@ class PlayerPage(Adw.NavigationPage):
 
     def on_popped(self, nav_view, page):
         if page is self:
-            nav_view.disconnect(self.popped_handler)
+            self.window.disconnect_page_popped(self.popped_handler)
             self.close_player()
 
     def close_player(self):
@@ -1042,7 +1042,7 @@ class PlayerPage(Adw.NavigationPage):
             if self.window is not None and self.window.is_fullscreen():
                 self.video_widget.set("fullscreen", False)
             elif self.window is not None:
-                self.window.main_nav_view.pop()
+                self.window.pop_page()
 
 
     def update_track_menus(self):

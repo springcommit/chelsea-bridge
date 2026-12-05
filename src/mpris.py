@@ -148,7 +148,7 @@ class MPRIS:
             elif method == "Previous":
                 page.play_episode(-1)
             elif method == "Stop":
-                page.get_root().main_nav_view.pop()
+                page.get_root().pop_page()
             elif method == "Seek":
                 page.seek_relative(params.get_child_value(0).get_int64() / 1_000_000)
                 self.seeked()
