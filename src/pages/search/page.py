@@ -2,9 +2,10 @@ import asyncio
 
 from gi.repository import Adw, Gio, Gtk
 
+from ... import actions
 from ...components import Row, links
 from ...formats import catalog_title
-from ...components.link_dialog import dialog_for
+from ...components.link_opener import dialog_for
 from ...integrations.jellyfin import is_jellyfin
 
 
@@ -61,7 +62,8 @@ class SearchPage(Adw.Bin):
             self.query = ""
             self.entry.set_text("")
             self.stack.set_visible_child_name("start")
-            dialog_for(link).present(self.get_root())
+            app = Gio.Application.get_default()
+            dialog_for(link, lambda _d, item, file: actions.play_link(app, item, file)).present(self.get_root())
             return
 
         rows = []

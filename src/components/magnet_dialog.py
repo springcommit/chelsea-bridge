@@ -5,7 +5,6 @@ from gi.repository import Adw, Gio, GObject, Gtk
 
 from ..media_paths import is_video, magnet_uri
 from .file_grid import file_icon
-from .link_dialog import play_link
 
 
 class TorrentEntry(GObject.Object):
@@ -43,6 +42,10 @@ def folder_entries(files: list, folder: tuple) -> list:
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/components/magnet_dialog.ui')
 class MagnetDialog(Adw.Dialog):
     __gtype_name__ = "ChelseaMagnetDialog"
+
+    __gsignals__ = {
+        "play-requested": (GObject.SignalFlags.RUN_FIRST, None, (object, object)),
+    }
 
     path_bar = Gtk.Template.Child()
     history = Gtk.Template.Child()
@@ -108,7 +111,7 @@ class MagnetDialog(Adw.Dialog):
             self.open_folder(self.folder + (entry.name,))
         elif is_video(entry.file.path):
             self.close()
-            play_link(self.link, entry.file)
+            self.emit("play-requested", self.link, entry.file)
 
     @Gtk.Template.Callback()
     def on_folder_selected(self, path_bar, depth):

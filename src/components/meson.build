@@ -13,6 +13,7 @@ component_sources = [
   'history_controls.py',
   'language_row.py',
   'link_dialog.py',
+  'link_opener.py',
   'links.py',
   'magnet_dialog.py',
   'main_view.py',

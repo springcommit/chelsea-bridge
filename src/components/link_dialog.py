@@ -1,43 +1,19 @@
 import asyncio
-import os
 from gettext import gettext as _
 from urllib.parse import urlparse
 
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
-from ..integrations import models
 from ..integrations.endpoints import addonBase
-
-
-def play_link(link, file=None):
-    app = Gio.Application.get_default()
-    name = link.name or link.url
-    if file is not None:
-        name = os.path.basename(file.path)
-    meta = models.Meta()
-    meta.update_data(id=link.url, type="other", name=name)
-    stream = models.Stream(name=name)
-    if link.kind == "magnet":
-        stream.update_data(info_hash=link.info_hash, trackers=link.trackers,
-                           file_index=file.index if file is not None else -1,
-                           filename=os.path.basename(file.path) if file is not None else "")
-    else:
-        stream.url = link.url
-    from ..pages.player import PlayerPage
-    window = app.get_active_window() or app.window
-    window.main_nav_view.push(PlayerPage(meta, None, link.url, stream))
-
-
-def dialog_for(link) -> Adw.Dialog:
-    if link.kind == "magnet":
-        from .magnet_dialog import MagnetDialog
-        return MagnetDialog(link)
-    return LinkDialog(link)
 
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/components/link_dialog.ui')
 class LinkDialog(Adw.Dialog):
     __gtype_name__ = "ChelseaLinkDialog"
+
+    __gsignals__ = {
+        "play-requested": (GObject.SignalFlags.RUN_FIRST, None, (object, object)),
+    }
 
     image = Gtk.Template.Child()
     title_label = Gtk.Template.Child()
@@ -136,7 +112,7 @@ class LinkDialog(Adw.Dialog):
     def on_action_clicked(self, button):
         if self.link.kind == "url":
             self.close()
-            play_link(self.link)
+            self.emit("play-requested", self.link, None)
         elif self.addon is not None:
             if self.addon.configuration_required:
                 self.configure()
