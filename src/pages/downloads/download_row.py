@@ -2,7 +2,7 @@ from gettext import gettext as _
 
 from gi.repository import Gio, GLib, GObject, Gtk
 
-from ...components.formats import rate_text
+from ...formats import rate_text
 from ...integrations import models
 
 RUNNING_STATES = ("downloading", "queued")

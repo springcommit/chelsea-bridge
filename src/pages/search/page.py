@@ -3,7 +3,7 @@ import asyncio
 from gi.repository import Adw, Gio, Gtk
 
 from ...components import Row, links
-from ...components.formats import catalog_title
+from ...formats import catalog_title
 from ...components.link_dialog import dialog_for
 from ...integrations.jellyfin import is_jellyfin
 

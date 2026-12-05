@@ -5,7 +5,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from ...components import Hero, Row
 from ...components.cards import open_meta
-from ...components.formats import catalog_title
+from ...formats import catalog_title
 from ...integrations import models
 
 MAX_CONCURRENT = 4

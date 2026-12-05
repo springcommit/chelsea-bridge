@@ -2,7 +2,7 @@ from gettext import gettext as _
 
 from gi.repository import Gio, GObject, Gtk
 
-from ...components.formats import release_date
+from ...formats import release_date
 from ...integrations import models
 
 THUMBNAIL_HEIGHT = 90

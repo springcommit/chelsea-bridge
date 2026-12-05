@@ -4,7 +4,7 @@ from gettext import gettext as _
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from ...languages import code_list
-from ...components.formats import duration_text, episode_code, rate_text
+from ...formats import duration_text, episode_code, rate_text
 from ...components.hero import HeroLogo
 from ...integrations import EngineError, models
 from ...integrations.jellyfin import is_jellyfin

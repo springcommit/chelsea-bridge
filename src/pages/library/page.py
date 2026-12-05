@@ -4,7 +4,7 @@ from gi.repository import Adw, Gio, GObject, Gtk
 
 from ...components import Grid
 from ...components.dropdowns import make_shrinkable
-from ...components.formats import type_title
+from ...formats import type_title
 
 
 def compare(first, second):

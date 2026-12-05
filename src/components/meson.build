@@ -7,7 +7,6 @@ component_sources = [
   'download_location.py',
   'dropdowns.py',
   'file_grid.py',
-  'formats.py',
   'grid.py',
   'hero.py',
   'history_controls.py',

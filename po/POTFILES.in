@@ -7,7 +7,6 @@ src/components/card.py
 src/components/donate.blp
 src/components/donate.py
 src/components/download_location.py
-src/components/formats.py
 src/components/grid.py
 src/components/hero.blp
 src/components/link_dialog.blp
@@ -26,6 +25,7 @@ src/components/sidebar_button.py
 src/components/window.blp
 src/components/window.py
 src/downloads.py
+src/formats.py
 src/integrations/images.py
 src/integrations/integration.py
 src/integrations/jellyfin.py

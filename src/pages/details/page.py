@@ -5,7 +5,7 @@ from gettext import gettext as _
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from ...components import Hero, Row
-from ...components.formats import episode_code
+from ...formats import episode_code
 from ...integrations import models
 from ...integrations.jellyfin import is_jellyfin
 from .fix_match_dialog import FixMatchDialog

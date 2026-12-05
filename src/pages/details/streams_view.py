@@ -4,7 +4,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from ...components.formats import episode_label
+from ...formats import episode_label
 from ...integrations import models
 from ...integrations.jellyfin import is_jellyfin
 from ...media_paths import magnet_uri

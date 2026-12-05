@@ -28,6 +28,7 @@ chelsea_sources = [
   'actions.py',
   'constants.py',
   'downloads.py',
+  'formats.py',
   'languages.py',
   'main.py',
   'media_paths.py',
