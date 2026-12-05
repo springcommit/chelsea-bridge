@@ -4,6 +4,7 @@ integration_sources = [
   'images.py',
   'integration.py',
   'jellyfin.py',
+  'jellyfin_server.py',
   'models.py',
   'nuvio.py',
   'stremio.py',
