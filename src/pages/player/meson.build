@@ -10,6 +10,7 @@ player_sources = [
   'segments.py',
   'stream_session.py',
   'thumbnail.py',
+  'tracks.py',
   'up_next.py',
   'video.py',
   'window_size.py',

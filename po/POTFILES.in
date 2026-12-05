@@ -75,6 +75,7 @@ src/pages/player/stream_session.py
 src/pages/player/up_next.blp
 src/pages/player/up_next.py
 src/pages/player/thumbnail.py
+src/pages/player/tracks.py
 src/pages/player/video.py
 src/pages/preferences/crop_dialog.blp
 src/pages/preferences/dialog.blp

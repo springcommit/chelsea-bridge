@@ -23,6 +23,7 @@ from .progress import ProgressTracker
 from .segments import chapter_segments, introdb_segments
 from .stream_session import END_MARGIN_S, StreamSession
 from .thumbnail import ThumbPreview
+from .tracks import TrackController
 from .up_next import UpNext
 from .video import PASSTHROUGH_CODECS, MpvVideo, hwdec_option
 from .window_size import animate_window_size, video_shaped_size
@@ -32,20 +33,11 @@ SAVE_INTERVAL_S = 10
 STATUS_INTERVAL_MS = 1000
 INDICATOR_MS = 385
 SPACE_HOLD_MS = 500
-MAX_ADDON_SUBTITLES = 60
 THUMB_WIDTH = 200
 THUMB_SIZE = 168
 MAX_VOLUME = 150
 UP_NEXT_LEAD_S = 30
 PAUSE_SCREEN_S = 5
-
-
-def track_label(track: dict) -> str:
-    parts = [track.get("title") or "", track.get("lang") or ""]
-    label = " · ".join(part for part in parts if part)
-    if track.get("codec"):
-        label = f"{label} ({track['codec']})" if label else track["codec"]
-    return label or _("Track {}").format(track.get("id"))
 
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/player/page.ui')
@@ -149,10 +141,7 @@ class PlayerPage(Adw.NavigationPage):
         self.syncing_volume = False
         self.syncing_progress = False
         self.show_remaining = self.settings.get_boolean("show-remaining")
-        self.tracks = []
-        self.chapters = []
         self.chapter_start = None
-        self.addon_subtitles = []
         self.thumb = None
         self.thumb_loaded = True
         self.thumb_width = THUMB_WIDTH
@@ -166,8 +155,8 @@ class PlayerPage(Adw.NavigationPage):
         self.normal_speed = 1.0
         self.wheel_y = 0.0
         self.pressed_keys = set()
-        self.preferred_subtitles = code_list(self.settings.get_string("subtitle-language"))
-        self.hide_other_subtitles = self.settings.get_boolean("hide-other-subtitles")
+        preferred_subtitles = code_list(self.settings.get_string("subtitle-language"))
+        hide_other_subtitles = self.settings.get_boolean("hide-other-subtitles")
 
         hwdec = hwdec_option(self.settings.get_boolean("hardware-decoding"))
         options = {"hwdec": hwdec, "volume": self.settings.get_double("volume")}
@@ -193,7 +182,20 @@ class PlayerPage(Adw.NavigationPage):
         self.volume_scale_adj.set_value(self.settings.get_double("volume"))
         self.video_progress_adj.connect("value-changed", self.on_progress_changed)
 
-        self.setup_actions()
+        self.tracks_controller = TrackController(
+            self.video_progress_scale, self.subtitles_menu_btn, self.audio_tracks_menu_btn,
+            self.video_tracks_menu_btn, self.chapters_menu_btn,
+            preferred_subtitles, hide_other_subtitles,
+            on_seek=self.video_widget.seek_absolute,
+            on_set_track=self.video_widget.set_track,
+            on_set_sub_visibility=lambda visible: self.video_widget.set("sub-visibility", visible),
+            on_add_subtitle=self.video_widget.add_subtitle,
+            on_remember_track=self.progress.remember_track,
+            get_chapter=lambda: self.video_widget.get("chapter", 0),
+            get_sub_visibility=lambda: self.video_widget.get("sub-visibility", True),
+            get_sid=lambda: self.video_widget.get("sid", False),
+        )
+        self.insert_action_group("player", self.tracks_controller.actions)
         self.setup_controllers()
         self.setup_time_tooltip()
 
@@ -208,23 +210,8 @@ class PlayerPage(Adw.NavigationPage):
                            GObject.BindingFlags.SYNC_CREATE)
         self.connect("shown", self.on_shown)
         self.update_titles()
-        self.update_track_menus()
         self.update_volume_icon()
         self.set_status(_("Opening Stream"))
-
-    def setup_actions(self):
-        self.actions = Gio.SimpleActionGroup()
-        for name in ("audio", "subtitle", "video"):
-            action = Gio.SimpleAction.new_stateful(name, GLib.VariantType.new("s"), GLib.Variant("s", "auto"))
-            action.connect("change-state", self.on_track_selected)
-            self.actions.add_action(action)
-        addon_subtitle = Gio.SimpleAction.new("addon-subtitle", GLib.VariantType.new("i"))
-        addon_subtitle.connect("activate", self.on_addon_subtitle)
-        self.actions.add_action(addon_subtitle)
-        chapter = Gio.SimpleAction.new_stateful("chapter", GLib.VariantType.new("i"), GLib.Variant("i", 0))
-        chapter.connect("change-state", self.on_chapter_selected)
-        self.actions.add_action(chapter)
-        self.insert_action_group("player", self.actions)
 
     def setup_controllers(self):
         self.motion_controls = Gtk.EventControllerMotion()
@@ -315,6 +302,7 @@ class PlayerPage(Adw.NavigationPage):
             return
         self.closed = True
         self.up_next.close()
+        self.tracks_controller.cancel()
         self.app.images.stopThumbnail(self.meta, self.logo_task, "logo_paintable")
         self.save_progress()
         if self.app.player_page is self:
@@ -378,7 +366,10 @@ class PlayerPage(Adw.NavigationPage):
         self.video_widget.play(url, start=start, headers=self.session.stream.headers)
         self.thumb_loaded = False
         asyncio.create_task(self.load_segments())
-        await self.add_addon_subtitles()
+        task = self.tracks_controller.start_addon_subtitles(
+            self.integration, self.tracked, self.meta.type, self.video_id, self.session.stream.filename)
+        if task is not None:
+            await task
 
     def imdb_id(self) -> str:
         if self.meta.imdb_id:
@@ -402,7 +393,7 @@ class PlayerPage(Adw.NavigationPage):
     def use_chapter_segments(self):
         if self.segments_from_introdb or not self.settings.get_boolean("skip-segments"):
             return
-        self.segments = chapter_segments(self.chapters, self.duration)
+        self.segments = chapter_segments(self.tracks_controller.chapters, self.duration)
 
     async def show_advisory(self):
         self.advisory_done = True
@@ -437,47 +428,6 @@ class PlayerPage(Adw.NavigationPage):
         self.session.stream = stream
         await self.start()
 
-    async def add_addon_subtitles(self):
-        if not self.tracked:
-            return
-        extra = {}
-        if self.session.stream.filename:
-            extra["filename"] = self.session.stream.filename
-        try:
-            subtitles = await self.integration.getSubtitles(self.meta.type, self.video_id, **extra)
-        except Exception as error:
-            print(f"player: subtitles failed: {error}")
-            return
-        subtitles = [subtitle for subtitle in subtitles if self.shows_subtitle(subtitle.lang)]
-        subtitles.sort(key=lambda item: (not self.is_preferred(item.lang), item.lang))
-        self.addon_subtitles = subtitles[:MAX_ADDON_SUBTITLES]
-        self.update_track_menus()
-        if self.addon_subtitles and self.is_preferred(self.addon_subtitles[0].lang):
-            has_preferred = any(track.get("type") == "sub" and self.is_preferred(track.get("lang"))
-                                for track in self.tracks)
-            if not has_preferred:
-                self.load_addon_subtitle(0, select=True)
-
-    def is_preferred(self, lang: str | None) -> bool:
-        return (lang or "").lower() in self.preferred_subtitles
-
-    def shows_subtitle(self, lang: str | None) -> bool:
-        if not self.hide_other_subtitles or not self.preferred_subtitles:
-            return True
-        return self.is_preferred(lang)
-
-    def load_addon_subtitle(self, index: int, select: bool = True):
-        if not (0 <= index < len(self.addon_subtitles)):
-            return
-        subtitle = self.addon_subtitles[index]
-        title = f"{subtitle.lang} · {subtitle.source_name}"
-        self.video_widget.add_subtitle(subtitle.url, title, subtitle.lang, select=select)
-        self.addon_subtitles[index] = None
-        self.update_track_menus()
-
-    def on_addon_subtitle(self, action, value):
-        self.load_addon_subtitle(value.get_int32())
-
     def save_progress(self):
         self.progress.save(self.position, self.duration)
 
@@ -501,6 +451,7 @@ class PlayerPage(Adw.NavigationPage):
         self.up_next_done = False
         self.up_next.close()
         self.skip_button.set_visible(False)
+        self.tracks_controller.cancel()
         self.update_titles()
         self.app.mpris.update()
         self.update_progress(0)
@@ -596,7 +547,7 @@ class PlayerPage(Adw.NavigationPage):
         self.hover_time = max(0.0, min(1.0, x / scale_width)) * self.duration
         title = None
         self.chapter_start = None
-        for chapter in self.chapters:
+        for chapter in self.tracks_controller.chapters:
             if chapter.get("time", 0) <= self.hover_time:
                 title = chapter.get("title")
                 self.chapter_start = chapter.get("time", 0)
@@ -741,13 +692,6 @@ class PlayerPage(Adw.NavigationPage):
         self.play_pause_btn.update_property([Gtk.AccessibleProperty.LABEL], [_("Play") if paused else _("Pause")])
         self.show_icon_indicator(pause if paused else play)
 
-    def update_subtitle_icon(self):
-        visible = self.video_widget.get("sub-visibility", True)
-        selected = self.video_widget.get("sid", False)
-        icon = "cine-subtitles-symbolic" if visible and selected else "cine-subtitles-off-symbolic"
-        self.subtitles_menu_btn.set_icon_name(icon)
-        return icon
-
     def on_property_changed(self, widget, name, value):
         if name == "time-pos" and value is not None:
             self.position = value
@@ -771,24 +715,16 @@ class PlayerPage(Adw.NavigationPage):
             if self.status_stack.get_visible():
                 self.update_status()
         elif name == "track-list":
-            self.tracks = value or []
-            self.update_track_menus()
+            self.tracks_controller.set_tracks(value)
         elif name == "chapter-list":
-            self.chapters = sorted(value or [], key=lambda chapter: chapter.get("time", 0))
-            self.update_chapters_menu()
+            self.tracks_controller.set_chapters(value)
             self.use_chapter_segments()
         elif name == "chapter":
-            self.sync_chapter_state()
+            self.tracks_controller.sync_chapter_state()
         elif name in ("aid", "sid", "vid"):
-            action = {"aid": "audio", "sid": "subtitle", "vid": "video"}[name]
-            self.actions.lookup_action(action).set_state(GLib.Variant("s", str(value) if value else "no"))
-            if name == "sid":
-                self.update_subtitle_icon()
-            elif name == "aid":
-                self.audio_tracks_menu_btn.set_icon_name(
-                    "cine-audio-symbolic" if value else "cine-audio-off-symbolic")
+            self.tracks_controller.sync_track_state(name, value)
         elif name == "sub-visibility":
-            self.show_icon_if_asked(self.update_subtitle_icon())
+            self.show_icon_if_asked(self.tracks_controller.update_subtitle_icon())
         elif name == "volume" and value is not None:
             self.on_volume_property(value)
         elif name == "mute":
@@ -939,70 +875,10 @@ class PlayerPage(Adw.NavigationPage):
                 self.window.pop_page()
 
 
-    def update_track_menus(self):
-        menus = {"audio": Gio.Menu(), "sub": Gio.Menu(), "video": Gio.Menu()}
-        menus["sub"].append(_("None"), "player.subtitle::no")
-        actions = {"audio": "audio", "sub": "subtitle", "video": "video"}
-        counts = {"audio": 0, "sub": 0, "video": 0}
-        for track in self.tracks:
-            kind = track.get("type")
-            if kind not in menus:
-                continue
-            if kind == "sub" and track.get("lang") and not self.shows_subtitle(track.get("lang")):
-                continue
-            menus[kind].append(track_label(track), f"player.{actions[kind]}::{track.get('id')}")
-            counts[kind] += 1
-        addon_section = Gio.Menu()
-        for index, subtitle in enumerate(self.addon_subtitles):
-            if subtitle is None:
-                continue
-            item = Gio.MenuItem.new(f"{subtitle.lang or _('Unknown')} · {subtitle.source_name}", None)
-            item.set_action_and_target_value("player.addon-subtitle", GLib.Variant("i", index))
-            addon_section.append_item(item)
-        if addon_section.get_n_items():
-            menus["sub"].append_section(_("From Addons"), addon_section)
-        self.audio_tracks_menu_btn.set_menu_model(menus["audio"])
-        self.subtitles_menu_btn.set_menu_model(menus["sub"])
-        self.video_tracks_menu_btn.set_menu_model(menus["video"])
-        self.audio_tracks_menu_btn.set_visible(counts["audio"] > 0)
-        self.audio_tracks_menu_btn.set_sensitive(counts["audio"] > 1)
-        self.video_tracks_menu_btn.set_visible(counts["video"] > 1)
-
-    def update_chapters_menu(self):
-        self.video_progress_scale.clear_marks()
-        menu = Gio.Menu()
-        for index, chapter in enumerate(self.chapters):
-            title = chapter.get("title") or _("Chapter {}").format(index + 1)
-            item = Gio.MenuItem.new(f"{duration_text(chapter.get('time', 0))}  {title}", None)
-            item.set_action_and_target_value("player.chapter", GLib.Variant("i", index))
-            menu.append_item(item)
-            if chapter.get("time") is not None:
-                self.video_progress_scale.add_mark(chapter["time"], Gtk.PositionType.TOP, None)
-        self.chapters_menu_btn.set_menu_model(menu)
-        self.chapters_menu_btn.set_visible(bool(self.chapters))
-
-    def sync_chapter_state(self):
-        chapter = self.video_widget.get("chapter", 0)
-        self.actions.lookup_action("chapter").set_state(GLib.Variant("i", max(chapter, 0)))
-
-    def on_chapter_selected(self, action, value):
-        index = value.get_int32()
-        if 0 <= index < len(self.chapters):
-            self.video_widget.seek_absolute(self.chapters[index].get("time", 0))
-        action.set_state(value)
-
     @Gtk.Template.Callback()
     def on_chapters_menu_active(self, button, pspec):
         if button.get_active():
-            self.sync_chapter_state()
-
-    def on_track_selected(self, action, value):
-        action.set_state(value)
-        prop = {"audio": "aid", "subtitle": "sid", "video": "vid"}[action.get_name()]
-        self.progress.remember_track(action.get_name(), value.get_string(), self.tracks)
-        if prop == "sid" and value.get_string() != "no":
-            self.video_widget.set("sub-visibility", True)
-        self.video_widget.set_track(prop, value.get_string())
+            self.tracks_controller.sync_chapter_state()
 
     def update_volume_icon(self):
         volume = self.volume_scale_adj.get_value()
