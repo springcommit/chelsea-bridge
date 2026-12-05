@@ -1,7 +1,6 @@
 player_sources = [
   '__init__.py',
   'advisory.py',
-  'aspect_lock.py',
   'bindings.py',
   'options.py',
   'page.py',

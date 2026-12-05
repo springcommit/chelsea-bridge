@@ -3,7 +3,7 @@ import asyncio
 from gi.repository import Adw, GLib, Gtk
 
 from .. import actions
-from ..pages.player.aspect_lock import AspectLock
+from .aspect_lock import AspectLock
 from ..pages.profiles import ProfilesPage
 from .main_view import ChelseaMainView
 

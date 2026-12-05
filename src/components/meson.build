@@ -1,5 +1,6 @@
 component_sources = [
   '__init__.py',
+  'aspect_lock.py',
   'avatars.py',
   'card.py',
   'cards.py',
