@@ -20,7 +20,7 @@ from .bindings import (
 from .options import OptionsButton
 from .playlist import EpisodeNavigator
 from .progress import ProgressTracker
-from .segments import chapter_segments, introdb_segments
+from .skip_controller import SkipCoordinator
 from .stream_session import END_MARGIN_S, StreamSession
 from .thumbnail import ThumbPreview
 from .tracks import TrackController
@@ -36,7 +36,6 @@ SPACE_HOLD_MS = 500
 THUMB_WIDTH = 200
 THUMB_SIZE = 168
 MAX_VOLUME = 150
-UP_NEXT_LEAD_S = 30
 PAUSE_SCREEN_S = 5
 
 
@@ -121,10 +120,6 @@ class PlayerPage(Adw.NavigationPage):
         self.switching = False
         self.window_fitted = False
         self.resize_animations = []
-        self.segments = []
-        self.segments_from_introdb = False
-        self.current_segment = None
-        self.up_next_done = False
         self.advisory_done = False
         self.task = None
         self.hide_source = 0
@@ -196,6 +191,12 @@ class PlayerPage(Adw.NavigationPage):
             get_sid=lambda: self.video_widget.get("sid", False),
         )
         self.insert_action_group("player", self.tracks_controller.actions)
+
+        self.up_next.images = app.images
+        self.skip_controller = SkipCoordinator(
+            self.settings, self.skip_button, self.skip_content, self.up_next,
+            on_seek=self.video_widget.seek_absolute,
+        )
         self.setup_controllers()
         self.setup_time_tooltip()
 
@@ -301,7 +302,7 @@ class PlayerPage(Adw.NavigationPage):
         if self.closed:
             return
         self.closed = True
-        self.up_next.close()
+        self.skip_controller.close()
         self.tracks_controller.cancel()
         self.app.images.stopThumbnail(self.meta, self.logo_task, "logo_paintable")
         self.save_progress()
@@ -365,7 +366,13 @@ class PlayerPage(Adw.NavigationPage):
         self.window_fitted = False
         self.video_widget.play(url, start=start, headers=self.session.stream.headers)
         self.thumb_loaded = False
-        asyncio.create_task(self.load_segments())
+        season = self.video.season if self.video is not None else 0
+        episode = self.video.episode if self.video is not None else 0
+        self.skip_controller.start_segments(
+            self.imdb_id(), season, episode,
+            get_chapters=lambda: self.tracks_controller.chapters,
+            get_duration=lambda: self.duration,
+        )
         task = self.tracks_controller.start_addon_subtitles(
             self.integration, self.tracked, self.meta.type, self.video_id, self.session.stream.filename)
         if task is not None:
@@ -375,25 +382,6 @@ class PlayerPage(Adw.NavigationPage):
         if self.meta.imdb_id:
             return self.meta.imdb_id
         return self.meta.id if self.meta.id.startswith("tt") else ""
-
-    async def load_segments(self):
-        self.segments = []
-        self.segments_from_introdb = False
-        if not self.settings.get_boolean("skip-segments"):
-            return
-        season = self.video.season if self.video is not None else 0
-        episode = self.video.episode if self.video is not None else 0
-        found = await introdb_segments(self.imdb_id(), season, episode)
-        if found:
-            self.segments = found
-            self.segments_from_introdb = True
-        else:
-            self.use_chapter_segments()
-
-    def use_chapter_segments(self):
-        if self.segments_from_introdb or not self.settings.get_boolean("skip-segments"):
-            return
-        self.segments = chapter_segments(self.tracks_controller.chapters, self.duration)
 
     async def show_advisory(self):
         self.advisory_done = True
@@ -448,9 +436,7 @@ class PlayerPage(Adw.NavigationPage):
         self.playlist.set_current(video)
         self.progress.set_video(video.id)
         self.position = self.duration = 0.0
-        self.up_next_done = False
-        self.up_next.close()
-        self.skip_button.set_visible(False)
+        self.skip_controller.reset()
         self.tracks_controller.cancel()
         self.update_titles()
         self.app.mpris.update()
@@ -696,13 +682,13 @@ class PlayerPage(Adw.NavigationPage):
         if name == "time-pos" and value is not None:
             self.position = value
             self.update_progress(value)
-            self.update_skip(value)
+            self.skip_controller.on_position(value, self.duration, self.playlist.next_episode())
         elif name == "duration" and value:
             if not self.thumb_loaded:
                 self.thumb_loaded = True
                 GLib.timeout_add(500, self.setup_thumbnails)
             self.update_duration(value)
-            self.use_chapter_segments()
+            self.skip_controller.use_chapter_segments(self.tracks_controller.chapters, self.duration)
         elif name == "pause":
             self.on_pause_changed(bool(value))
         elif name == "paused-for-cache":
@@ -718,7 +704,7 @@ class PlayerPage(Adw.NavigationPage):
             self.tracks_controller.set_tracks(value)
         elif name == "chapter-list":
             self.tracks_controller.set_chapters(value)
-            self.use_chapter_segments()
+            self.skip_controller.use_chapter_segments(self.tracks_controller.chapters, self.duration)
         elif name == "chapter":
             self.tracks_controller.sync_chapter_state()
         elif name in ("aid", "sid", "vid"):
@@ -747,44 +733,13 @@ class PlayerPage(Adw.NavigationPage):
         else:
             self.show_ui(stay=True)
 
-    def next_episode(self) -> models.Video | None:
-        return self.playlist.next_episode()
-
-    def update_skip(self, position: float):
-        segment = None
-        for item in self.segments:
-            if item.contains(position):
-                segment = item
-        if self.should_show_up_next(position, segment):
-            self.show_up_next()
-        if segment is not None and segment.kind == "credits" and self.up_next.get_visible():
-            segment = None
-        self.current_segment = segment
-        self.skip_button.set_visible(segment is not None)
-        if segment is not None:
-            self.skip_content.set_label(segment.label)
-
-    def should_show_up_next(self, position: float, segment) -> bool:
-        if self.up_next_done or self.next_episode() is None or self.duration <= UP_NEXT_LEAD_S * 2:
-            return False
-        if segment is not None and segment.kind == "credits":
-            return True
-        has_credits = any(item.kind == "credits" for item in self.segments)
-        return not has_credits and self.duration - position <= UP_NEXT_LEAD_S
-
-    def show_up_next(self):
-        self.up_next_done = True
-        self.up_next.start(self.next_episode())
-
     @Gtk.Template.Callback()
     def on_up_next_play(self, up_next):
         self.play_episode(1)
 
     @Gtk.Template.Callback()
     def on_skip_clicked(self, button):
-        if self.current_segment is not None:
-            self.video_widget.seek_absolute(self.current_segment.end)
-            self.skip_button.set_visible(False)
+        self.skip_controller.skip_current()
 
     def on_pause_changed(self, paused: bool):
         at_end = self.duration - self.position <= END_MARGIN_S

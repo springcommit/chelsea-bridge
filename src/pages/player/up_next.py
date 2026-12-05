@@ -48,9 +48,9 @@ class UpNext(Gtk.Box):
         "play": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
-    def __init__(self, **kwargs):
+    def __init__(self, images=None, **kwargs):
         super().__init__(**kwargs)
-        self.images = Gio.Application.get_default().images
+        self.images = images
         self.video = None
         self.image_task = None
         target = Adw.PropertyAnimationTarget.new(self.ring, "fraction")
@@ -60,6 +60,8 @@ class UpNext(Gtk.Box):
 
     def start(self, video: models.Video):
         self.stop_image()
+        if self.images is None:
+            self.images = Gio.Application.get_default().images
         self.video = video
         self.code_label.set_label(_("Up Next · {}").format(episode_code(video)).upper())
         self.title_label.set_label(video.title or episode_code(video))
