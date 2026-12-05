@@ -30,3 +30,36 @@ class ChelseaMainView(Adw.BreakpointBin):
     def on_page_changed(self, stack, pspec):
         if self.split_view.get_collapsed():
             self.split_view.set_show_sidebar(False)
+
+    def show_tab(self, name: str):
+        self.pop_to_main()
+        self.main_stack.set_visible_child_name(name)
+
+    def push_page(self, page: Adw.NavigationPage):
+        self.main_nav_view.push(page)
+
+    def pop_page(self):
+        self.main_nav_view.pop()
+
+    def pop_to_main(self):
+        if self.main_nav_view.get_visible_page().get_tag() != "main":
+            self.main_nav_view.pop_to_tag("main")
+
+    def focus_search(self):
+        self.search_page.focus_entry()
+
+    def search_for(self, text: str):
+        self.search_page.search_for(text)
+
+    def select_catalog(self, key: str):
+        self.discover_page.select_catalog(key)
+
+    def show_toast(self, message: str):
+        self.toast_overlay.dismiss_all()
+        self.toast_overlay.add_toast(Adw.Toast(title=message, timeout=3, use_markup=False))
+
+    def connect_page_popped(self, callback) -> int:
+        return self.main_nav_view.connect("popped", callback)
+
+    def disconnect_page_popped(self, handler_id: int):
+        self.main_nav_view.disconnect(handler_id)
