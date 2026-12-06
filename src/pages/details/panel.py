@@ -33,6 +33,8 @@ class EpisodesPanel(Adw.Bin):
         self.integration = self.app.media.primary
         self.meta = None
         self.seasons = []
+        self.episodes_by_season = {}
+        self.syncing_seasons = False
 
     def set_meta(self, meta: models.Meta, integration=None):
         self.meta = meta
@@ -44,16 +46,25 @@ class EpisodesPanel(Adw.Bin):
             self.nav.replace([streams_page(meta, None, root=True, integration=self.integration)])
 
     def fill_seasons(self):
-        videos = list(self.meta.videos)
-        self.seasons = sorted({video.season for video in videos}, key=lambda season: (season == 0, season))
+        by_season = {}
+        for video in self.meta.videos:
+            by_season.setdefault(video.season, []).append(video)
+        self.episodes_by_season = by_season
+        self.seasons = sorted(by_season, key=lambda season: (season == 0, season))
         labels = [_("Specials") if season == 0 else _("Season {}").format(season) for season in self.seasons]
-        self.season_dropdown.set_model(Gtk.StringList.new(labels))
-        self.season_dropdown.set_visible(len(self.seasons) > 1)
 
         item = self.integration.libraryItem(self.meta.id)
         current = self.integration.getModel('Video', item.video_id) if item and item.video_id else None
         season = current.season if current is not None else (self.seasons[0] if self.seasons else 0)
-        self.season_dropdown.set_selected(self.seasons.index(season) if season in self.seasons else 0)
+        selected = self.seasons.index(season) if season in self.seasons else 0
+
+        self.syncing_seasons = True
+        try:
+            self.season_dropdown.set_model(Gtk.StringList.new(labels))
+            self.season_dropdown.set_visible(len(self.seasons) > 1)
+            self.season_dropdown.set_selected(selected)
+        finally:
+            self.syncing_seasons = False
         self.fill_episodes()
 
     def fill_episodes(self):
@@ -63,9 +74,8 @@ class EpisodesPanel(Adw.Bin):
             self.episodes_stack.set_visible_child_name("empty")
             return
         season = self.seasons[index]
-        for video in self.meta.videos:
-            if video.season == season:
-                self.episode_list.append(EpisodeRow(video))
+        for video in self.episodes_by_season.get(season, ()):
+            self.episode_list.append(EpisodeRow(video))
         self.episodes_stack.set_visible_child_name("list")
 
     def show_streams(self, video: models.Video | None):
@@ -77,7 +87,7 @@ class EpisodesPanel(Adw.Bin):
 
     @Gtk.Template.Callback()
     def on_season_changed(self, dropdown, pspec):
-        if self.meta is not None:
+        if self.meta is not None and not self.syncing_seasons:
             self.fill_episodes()
 
     @Gtk.Template.Callback()
