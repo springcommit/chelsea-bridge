@@ -182,8 +182,9 @@ class MpvVideo(Gtk.GLArea):
         return True
 
     def play(self, url: str, start: float = 0.0, headers: dict | None = None):
-        if headers:
-            self.player.http_header_fields = [f"{key}: {value}" for key, value in headers.items()]
+        self.player.http_header_fields = (
+            [f"{key}: {value}" for key, value in headers.items()] if headers else []
+        )
         options = {"start": f"{start:.3f}"} if start > 0 else {}
         self.player.loadfile(url, **options)
         self.player.pause = False
