@@ -104,19 +104,23 @@ class AdvisoryOverlay(Gtk.Box):
             self.rows.append(label)
             labels.append(label)
         height = self.rows.measure(Gtk.Orientation.VERTICAL, -1).natural
+        try:
+            await fade(self, 0, 1, 300)
+            await self.grow_line(0, height, 400)
+            for label in labels:
+                await asyncio.sleep(ROW_STEP_S)
+                await fade(label, 0, 1, 200)
 
-        await fade(self, 0, 1, 300)
-        await self.grow_line(0, height, 400)
-        for label in labels:
-            await asyncio.sleep(ROW_STEP_S)
-            await fade(label, 0, 1, 200)
+            await asyncio.sleep(SHOW_S)
 
-        await asyncio.sleep(SHOW_S)
-
-        for label in reversed(labels):
-            await asyncio.sleep(ROW_HIDE_STEP_S)
-            await fade(label, 1, 0, 150)
-        await self.grow_line(height, 0, 300)
-        await fade(self, 1, 0, 200)
-        for label in labels:
-            self.rows.remove(label)
+            for label in reversed(labels):
+                await asyncio.sleep(ROW_HIDE_STEP_S)
+                await fade(label, 1, 0, 150)
+            await self.grow_line(height, 0, 300)
+            await fade(self, 1, 0, 200)
+        finally:
+            self.set_opacity(0)
+            self.set_line_height(0)
+            for label in labels:
+                if label.get_parent() is self.rows:
+                    self.rows.remove(label)
