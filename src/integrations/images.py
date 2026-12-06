@@ -71,10 +71,7 @@ class Images:
     def decode(raw: bytes) -> Gdk.Paintable:
         return Gdk.Texture.new_from_bytes(GLib.Bytes.new(raw))
 
-    async def getPaintable(self, url: str, priority: bool = False) -> Gdk.Paintable:
-        texture = self.cachedTexture(url)
-        if texture is not None:
-            return texture
+    async def _decodePaintable(self, url: str, priority: bool = False) -> Gdk.Paintable:
         raw = await self.shared(('bytes', url), lambda: self.loadBytes(url, priority))
         loop = asyncio.get_running_loop()
         texture = await loop.run_in_executor(self.decoder, self.decode, raw)
@@ -82,6 +79,12 @@ class Images:
         while len(self.textures) > THUMB_CACHE_ITEMS:
             self.textures.popitem(last=False)
         return texture
+
+    async def getPaintable(self, url: str, priority: bool = False) -> Gdk.Paintable:
+        texture = self.cachedTexture(url)
+        if texture is not None:
+            return texture
+        return await self.shared(('texture', url), lambda: self._decodePaintable(url, priority))
 
     def cachedTexture(self, url: str):
         texture = self.textures.get(url)
