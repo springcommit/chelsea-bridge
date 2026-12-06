@@ -20,6 +20,9 @@ translation = gettext.translation('chelsea', localedir, fallback=True)
 gettext.gettext = translation.gettext
 
 if __name__ == '__main__':
+    if sys.platform.startswith('linux'):
+        os.environ.setdefault('GSK_RENDERER', 'gl')
+
     from gi.repository import Gio
     resource = Gio.Resource.load(os.path.join(pkgdatadir, 'chelsea.gresource'))
     Gio.resources_register(resource)
