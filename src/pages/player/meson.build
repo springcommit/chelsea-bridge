@@ -7,6 +7,7 @@ player_sources = [
   'page.py',
   'playlist.py',
   'progress.py',
+  'seek_preview.py',
   'segments.py',
   'skip_controller.py',
   'stream_session.py',

@@ -20,9 +20,9 @@ from .bindings import (
 from .options import OptionsButton
 from .playlist import EpisodeNavigator
 from .progress import ProgressTracker
+from .seek_preview import SeekPreviewController
 from .skip_controller import SkipCoordinator
 from .stream_session import END_MARGIN_S, StreamSession
-from .thumbnail import ThumbPreview
 from .tracks import TrackController
 from .up_next import UpNext
 from .video import PASSTHROUGH_CODECS, MpvVideo, hwdec_option
@@ -33,8 +33,6 @@ SAVE_INTERVAL_S = 10
 STATUS_INTERVAL_MS = 1000
 INDICATOR_MS = 385
 SPACE_HOLD_MS = 500
-THUMB_WIDTH = 200
-THUMB_SIZE = 168
 MAX_VOLUME = 150
 PAUSE_SCREEN_S = 5
 
@@ -132,15 +130,9 @@ class PlayerPage(Adw.NavigationPage):
         self.window = None
         self.window_handlers = []
         self.last_motion = None
-        self.last_progress_motion = None
         self.syncing_volume = False
         self.syncing_progress = False
         self.show_remaining = self.settings.get_boolean("show-remaining")
-        self.chapter_start = None
-        self.thumb = None
-        self.thumb_loaded = True
-        self.thumb_width = THUMB_WIDTH
-        self.hover_time = 0.0
         self.fine_tuning = False
         self.playing_on_press = False
         self.skip_pause_changes = 0
@@ -197,8 +189,18 @@ class PlayerPage(Adw.NavigationPage):
             self.settings, self.skip_button, self.skip_content, self.up_next,
             on_seek=self.video_widget.seek_absolute,
         )
+        self.seek_preview = SeekPreviewController(
+            self, self.video_overlay, self.video_progress_scale,
+            hwdec_enabled=lambda: self.settings.get_boolean("hardware-decoding"),
+            get_video_dimensions=lambda: (
+                self.video_widget.get("width", 1280), self.video_widget.get("height", 720)),
+            get_duration=lambda: self.duration,
+            get_chapters=lambda: self.tracks_controller.chapters,
+            is_fine_tuning=lambda: self.fine_tuning,
+            on_seek=self.video_widget.seek_absolute,
+        )
+
         self.setup_controllers()
-        self.setup_time_tooltip()
 
         for button in (self.volume_menu_btn, self.subtitles_menu_btn, self.audio_tracks_menu_btn,
                        self.video_tracks_menu_btn, self.chapters_menu_btn, self.options_menu_btn):
@@ -256,7 +258,7 @@ class PlayerPage(Adw.NavigationPage):
         self.volume_menu_btn.add_controller(volume_middle_click)
 
         progress_middle_click = Gtk.GestureClick(button=2)
-        progress_middle_click.connect("pressed", self.go_to_chapter_start)
+        progress_middle_click.connect("pressed", self.seek_preview.go_to_chapter_start)
         self.video_progress_scale.add_controller(progress_middle_click)
 
         for controller in self.video_progress_scale.observe_controllers():
@@ -328,8 +330,7 @@ class PlayerPage(Adw.NavigationPage):
             self.task.cancel()
         self.settings.set_double("volume", self.volume_scale_adj.get_value())
         self.video_widget.shutdown()
-        if self.thumb is not None:
-            self.thumb.shutdown()
+        self.seek_preview.shutdown()
         self.session.stop_stream()
 
     def set_inhibit(self, inhibit: bool):
@@ -365,7 +366,7 @@ class PlayerPage(Adw.NavigationPage):
         self.set_status(_("Loading"))
         self.window_fitted = False
         self.video_widget.play(url, start=start, headers=self.session.stream.headers)
-        self.thumb_loaded = False
+        self.seek_preview.reset_for_stream()
         season = self.video.season if self.video is not None else 0
         episode = self.video.episode if self.video is not None else 0
         self.skip_controller.start_segments(
@@ -460,99 +461,6 @@ class PlayerPage(Adw.NavigationPage):
         if self.task:
             self.task.cancel()
         self.task = asyncio.create_task(self.switch_episode(target))
-
-
-    def setup_time_tooltip(self):
-        self.time_tooltip_label = Gtk.Label(use_markup=True, justify=Gtk.Justification.CENTER)
-        self.time_tooltip_label.add_css_class("numeric")
-
-        def layer_and_revealer(child, margin_bottom):
-            layer = Gtk.Fixed(valign=Gtk.Align.END, margin_bottom=margin_bottom,
-                              can_focus=False, can_target=False)
-            revealer = Gtk.Revealer(css_name="time-tooltip", transition_duration=175,
-                                    transition_type=Gtk.RevealerTransitionType.CROSSFADE)
-            revealer.set_child(child)
-            layer.put(revealer, 0, 0)
-            self.video_overlay.add_overlay(layer)
-            return layer, revealer
-
-        self.label_layer, self.label_revealer = layer_and_revealer(self.time_tooltip_label, 38)
-        self.thumb_frame = Gtk.Frame()
-        self.thumb_layer, self.thumb_revealer = layer_and_revealer(self.thumb_frame, 72)
-
-        hover = Gtk.EventControllerMotion()
-        hover.connect("enter", self.reset_progress_motion)
-        hover.connect("motion", self.on_progress_motion)
-        hover.connect("leave", self.hide_time_tooltip)
-        self.video_progress_scale.add_controller(hover)
-
-    def setup_thumbnails(self):
-        if self.closed or not self.session.url:
-            return GLib.SOURCE_REMOVE
-        width = self.video_widget.get("width", 1280) or 1280
-        height = self.video_widget.get("height", 720) or 720
-        if width >= height:
-            thumb_width = THUMB_WIDTH
-            thumb_height = int(height / width * thumb_width)
-            if thumb_height == thumb_width:
-                thumb_width = thumb_height = THUMB_SIZE
-        else:
-            thumb_height = THUMB_SIZE
-            thumb_width = int(width / height * thumb_height)
-        if self.thumb is None:
-            hwdec = hwdec_option(self.settings.get_boolean("hardware-decoding"))
-            self.thumb = ThumbPreview(hwdec)
-            self.thumb_frame.set_child(self.thumb)
-            self.thumb.realize()
-        self.thumb_width = thumb_width
-        self.thumb.set_size_request(thumb_width, thumb_height)
-        self.thumb.load(self.session.url, self.session.stream.headers)
-        return GLib.SOURCE_REMOVE
-
-    def hide_time_tooltip(self, *args):
-        self.label_revealer.set_reveal_child(False)
-        self.thumb_revealer.set_reveal_child(False)
-
-    def reset_progress_motion(self, *args):
-        self.last_progress_motion = None
-
-    def move_tooltip(self, revealer, layer, x, width):
-        position = max(0, min(x - width / 2 + 23, self.get_width() - width))
-        layer.move(revealer, position, 0)
-
-    def on_progress_motion(self, controller, x, y):
-        if (x, y) == self.last_progress_motion:
-            return
-        self.last_progress_motion = (x, y)
-        if self.fine_tuning:
-            self.hide_time_tooltip()
-            return
-        scale_width = self.video_progress_scale.get_width()
-        if scale_width <= 0 or self.duration <= 0:
-            return
-        self.hover_time = max(0.0, min(1.0, x / scale_width)) * self.duration
-        title = None
-        self.chapter_start = None
-        for chapter in self.tracks_controller.chapters:
-            if chapter.get("time", 0) <= self.hover_time:
-                title = chapter.get("title")
-                self.chapter_start = chapter.get("time", 0)
-        text = duration_text(self.hover_time)
-        if title:
-            text = f"{text} ‐ <b>{GLib.markup_escape_text(title)}</b>"
-        self.time_tooltip_label.set_markup(text)
-        self.label_revealer.set_reveal_child(True)
-        label_width = self.label_revealer.get_preferred_size()[1].width
-        self.move_tooltip(self.label_revealer, self.label_layer, x, label_width)
-        if self.thumb is not None:
-            self.thumb_revealer.set_reveal_child(True)
-            self.move_tooltip(self.thumb_revealer, self.thumb_layer, x, self.thumb_width + 12)
-            self.thumb.seek(self.hover_time)
-
-    def go_to_chapter_start(self, *args):
-        if self.chapter_start is not None:
-            self.video_widget.seek_absolute(self.chapter_start)
-
 
     def set_status(self, title: str):
         self.failed = False
@@ -678,15 +586,20 @@ class PlayerPage(Adw.NavigationPage):
         self.play_pause_btn.update_property([Gtk.AccessibleProperty.LABEL], [_("Play") if paused else _("Pause")])
         self.show_icon_indicator(pause if paused else play)
 
+    def update_subtitle_icon(self):
+        visible = self.video_widget.get("sub-visibility", True)
+        selected = self.video_widget.get("sid", False)
+        icon = "cine-subtitles-symbolic" if visible and selected else "cine-subtitles-off-symbolic"
+        self.subtitles_menu_btn.set_icon_name(icon)
+        return icon
+
     def on_property_changed(self, widget, name, value):
         if name == "time-pos" and value is not None:
             self.position = value
             self.update_progress(value)
             self.skip_controller.on_position(value, self.duration, self.playlist.next_episode())
         elif name == "duration" and value:
-            if not self.thumb_loaded:
-                self.thumb_loaded = True
-                GLib.timeout_add(500, self.setup_thumbnails)
+            self.seek_preview.schedule_thumbnails(self.session.url, self.session.stream.headers)
             self.update_duration(value)
             self.skip_controller.use_chapter_segments(self.tracks_controller.chapters, self.duration)
         elif name == "pause":
@@ -884,7 +797,7 @@ class PlayerPage(Adw.NavigationPage):
         if active_or_hover:
             return GLib.SOURCE_REMOVE
         self.revealer_ui.set_reveal_child(False)
-        self.hide_time_tooltip()
+        self.seek_preview.hide()
         self.update_pause_screen()
         if self.window is not None and self.window.is_fullscreen() and self.window.get_visible_dialog() is None:
             self.window.set_cursor(Gdk.Cursor.new_from_name("none"))
