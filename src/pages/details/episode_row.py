@@ -17,14 +17,27 @@ class EpisodeRow(Gtk.ListBoxRow):
     def __init__(self, video: models.Video, **kwargs):
         super().__init__(video=video, **kwargs)
         self.images = Gio.Application.get_default().images
-        self.task = self.images.startThumbnail(video, "thumbnail", "paintable")
-        self.loaded = True
+        self.task = None
+        self.loaded = False
 
-    def do_unrealize(self):
+    def do_map(self):
+        Gtk.ListBoxRow.do_map(self)
+        if not self.loaded:
+            self.task = self.images.startThumbnail(self.video, "thumbnail", "paintable")
+            self.loaded = True
+
+    def stop_thumbnail(self):
         if self.loaded:
             self.images.stopThumbnail(self.video, self.task)
             self.task = None
             self.loaded = False
+
+    def do_unmap(self):
+        self.stop_thumbnail()
+        Gtk.ListBoxRow.do_unmap(self)
+
+    def do_unrealize(self):
+        self.stop_thumbnail()
         Gtk.ListBoxRow.do_unrealize(self)
 
     @Gtk.Template.Callback()
