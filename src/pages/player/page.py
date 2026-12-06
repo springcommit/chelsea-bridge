@@ -119,6 +119,8 @@ class PlayerPage(Adw.NavigationPage):
         self.syncing_volume = False
         self.syncing_progress = False
         self.show_remaining = self.settings.get_boolean("show-remaining")
+        self._last_time_label = "0:00"
+        self.time_elapsed_label.set_margin_end(3 if self.show_remaining else 0)
 
         hwdec = hwdec_option(self.settings.get_boolean("hardware-decoding"))
         options = {"hwdec": hwdec, "volume": self.settings.get_double("volume")}
@@ -478,10 +480,12 @@ class PlayerPage(Adw.NavigationPage):
         self.syncing_progress = False
         if self.show_remaining:
             remaining = self.duration - position if self.duration > position else 0
-            self.time_elapsed_label.set_label(f"-{duration_text(remaining)}")
+            label = f"-{duration_text(remaining)}"
         else:
-            self.time_elapsed_label.set_label(duration_text(position))
-        self.time_elapsed_label.set_margin_end(3 if self.show_remaining else 0)
+            label = duration_text(position)
+        if label != self._last_time_label:
+            self._last_time_label = label
+            self.time_elapsed_label.set_label(label)
 
     def update_duration(self, duration: float):
         self.duration = duration
@@ -734,6 +738,7 @@ class PlayerPage(Adw.NavigationPage):
     def on_toggle_elapsed_remaining(self, button):
         self.show_remaining = not self.show_remaining
         self.settings.set_boolean("show-remaining", self.show_remaining)
+        self.time_elapsed_label.set_margin_end(3 if self.show_remaining else 0)
         self.update_progress(self.position)
 
     @Gtk.Template.Callback()

@@ -2,18 +2,17 @@ class EpisodeNavigator:
 
     def __init__(self, episodes: list, video, video_id: str):
         self.episodes = list(episodes)
+        self._indices = {item.id: i for i, item in enumerate(self.episodes)}
         self.video = video
         self.video_id = video_id
+        self._index = self._indices.get(video_id)
 
     @property
     def has_episodes(self) -> bool:
         return bool(self.episodes)
 
     def index(self) -> int | None:
-        for index, video in enumerate(self.episodes):
-            if video.id == self.video_id:
-                return index
-        return None
+        return self._index
 
     @property
     def can_previous(self) -> bool:
@@ -37,6 +36,7 @@ class EpisodeNavigator:
     def set_current(self, video):
         self.video = video
         self.video_id = video.id
+        self._index = self._indices.get(video.id)
 
     async def pick_stream(self, integration, meta_type: str, video, current_stream):
         fallback = None
