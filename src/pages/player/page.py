@@ -17,6 +17,7 @@ from .bindings import (
     key_combo,
     nonrepeatable_keys,
 )
+from .chrome import PlayerChromeController
 from .options import OptionsButton
 from .playlist import EpisodeNavigator
 from .progress import ProgressTracker
@@ -28,13 +29,10 @@ from .up_next import UpNext
 from .video import PASSTHROUGH_CODECS, MpvVideo, hwdec_option
 from .window_size import animate_window_size, video_shaped_size
 
-HIDE_UI_S = 2
 SAVE_INTERVAL_S = 10
 STATUS_INTERVAL_MS = 1000
-INDICATOR_MS = 385
 SPACE_HOLD_MS = 500
 MAX_VOLUME = 150
-PAUSE_SCREEN_S = 5
 
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/player/page.ui')
@@ -108,11 +106,7 @@ class PlayerPage(Adw.NavigationPage):
 
         self.position = 0.0
         self.duration = 0.0
-        self.failed = False
         self.paused = False
-        self.opening = True
-        self.waiting_for_cache = False
-        self.cache_percent = None
         self.started = False
         self.closed = False
         self.switching = False
@@ -120,16 +114,12 @@ class PlayerPage(Adw.NavigationPage):
         self.resize_animations = []
         self.advisory_done = False
         self.task = None
-        self.hide_source = 0
         self.status_source = 0
         self.save_source = 0
         self.space_source = 0
-        self.pause_source = 0
-        self.pause_ready = False
         self.inhibit_cookie = 0
         self.window = None
         self.window_handlers = []
-        self.last_motion = None
         self.syncing_volume = False
         self.syncing_progress = False
         self.show_remaining = self.settings.get_boolean("show-remaining")
@@ -202,9 +192,30 @@ class PlayerPage(Adw.NavigationPage):
 
         self.setup_controllers()
 
-        for button in (self.volume_menu_btn, self.subtitles_menu_btn, self.audio_tracks_menu_btn,
-                       self.video_tracks_menu_btn, self.chapters_menu_btn, self.options_menu_btn):
-            button.connect("notify::active", self.on_menu_active_changed)
+        menu_buttons = (
+            self.volume_menu_btn,
+            self.subtitles_menu_btn,
+            self.audio_tracks_menu_btn,
+            self.video_tracks_menu_btn,
+            self.chapters_menu_btn,
+            self.options_menu_btn,
+        )
+        self.chrome = PlayerChromeController(
+            self, self.controls_box, self.headerbar, self.controls_separator,
+            self.revealer_ui, self.revealer_icon_indicator, self.icon_indicator,
+            self.status_stack, self.status_label, self.status_detail,
+            self.error_label, self.error_detail,
+            self.pause_screen, self.pause_title, self.pause_episode_info,
+            self.pause_episode_title, self.pause_description, menu_buttons,
+            is_paused=lambda: self.paused,
+            is_click_holding=lambda: self.click_holding,
+            get_duration=lambda: self.duration,
+            get_status_detail=self.session.status_detail,
+            on_hide_overlays=self.seek_preview.hide,
+            on_set_cursor=lambda cursor: self.window.set_cursor(cursor) if self.window is not None else None,
+            is_fullscreen=lambda: self.window is not None and self.window.is_fullscreen(),
+            has_visible_dialog=lambda: self.window is not None and self.window.get_visible_dialog() is not None,
+        )
 
         self.logo_task = app.images.startThumbnail(meta, "logo", "logo_paintable")
         meta.bind_property("logo-paintable", self.opening_logo, "paintable",
@@ -214,20 +225,9 @@ class PlayerPage(Adw.NavigationPage):
         self.connect("shown", self.on_shown)
         self.update_titles()
         self.update_volume_icon()
-        self.set_status(_("Opening Stream"))
+        self.chrome.set_status(_("Opening Stream"))
 
     def setup_controllers(self):
-        self.motion_controls = Gtk.EventControllerMotion()
-        self.controls_box.add_controller(self.motion_controls)
-        self.motion_header = Gtk.EventControllerMotion()
-        self.headerbar.add_controller(self.motion_header)
-        self.motion_separator = Gtk.EventControllerMotion()
-        self.controls_separator.add_controller(self.motion_separator)
-
-        motion = Gtk.EventControllerMotion()
-        motion.connect("motion", self.on_motion)
-        self.add_controller(motion)
-
         for number, button in MOUSE_BUTTONS.items():
             click = Gtk.GestureClick(button=number)
             click.connect("pressed", self.on_click_pressed, button)
@@ -292,7 +292,7 @@ class PlayerPage(Adw.NavigationPage):
         self.app.player_page = self
         self.app.mpris.attach(self)
         self.set_inhibit(not self.paused)
-        self.show_ui()
+        self.chrome.show_ui()
         self.grab_focus()
 
     def on_popped(self, nav_view, page):
@@ -306,6 +306,7 @@ class PlayerPage(Adw.NavigationPage):
         self.closed = True
         self.skip_controller.close()
         self.tracks_controller.cancel()
+        self.chrome.close()
         self.app.images.stopThumbnail(self.meta, self.logo_task, "logo_paintable")
         self.save_progress()
         if self.app.player_page is self:
@@ -321,7 +322,7 @@ class PlayerPage(Adw.NavigationPage):
             self.window.set_cursor(None)
             self.window.aspect_lock.set_ratio(0)
         self.set_inhibit(False)
-        for name in ("hide_source", "status_source", "save_source", "space_source", "pause_source"):
+        for name in ("status_source", "save_source", "space_source"):
             source = getattr(self, name)
             if source:
                 GLib.source_remove(source)
@@ -354,7 +355,7 @@ class PlayerPage(Adw.NavigationPage):
 
     async def start(self):
         try:
-            url = await self.session.resolve_url(on_status=self.set_status)
+            url = await self.session.resolve_url(on_status=self.chrome.set_status)
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -363,7 +364,7 @@ class PlayerPage(Adw.NavigationPage):
         if self.closed:
             return
         start = self.progress.resume_position()
-        self.set_status(_("Loading"))
+        self.chrome.set_status(_("Loading"))
         self.window_fitted = False
         self.video_widget.play(url, start=start, headers=self.session.stream.headers)
         self.seek_preview.reset_for_stream()
@@ -398,21 +399,21 @@ class PlayerPage(Adw.NavigationPage):
 
     def apply_recovery(self, action: str, value):
         if action == "reconnect":
-            self.set_status(_("Reconnecting"))
+            self.chrome.set_status(_("Reconnecting"))
             self.video_widget.play(self.session.url, start=value, headers=self.session.stream.headers)
         elif action == "failover":
             self.progress.forget_stream()
             self.task = asyncio.create_task(self.try_next_stream(value))
         elif action == "error":
             self.progress.forget_stream()
-            self.set_error(_("Could Not Play This Stream"), value)
+            self.chrome.set_error(_("Could Not Play This Stream"), value)
 
     async def try_next_stream(self, detail: str):
         self.video_widget.stop()
-        self.set_status(_("Trying Another Stream"))
+        self.chrome.set_status(_("Trying Another Stream"))
         stream = await self.session.next_stream()
         if stream is None:
-            self.set_error(_("Could Not Play This Stream"), detail)
+            self.chrome.set_error(_("Could Not Play This Stream"), detail)
             return
         self.session.stream = stream
         await self.start()
@@ -442,12 +443,12 @@ class PlayerPage(Adw.NavigationPage):
         self.update_titles()
         self.app.mpris.update()
         self.update_progress(0)
-        self.set_status(_("Looking for Streams"))
+        self.chrome.set_status(_("Looking for Streams"))
         try:
             stream = await self.playlist.pick_stream(
                 self.integration, self.meta.type, video, self.session.stream)
             if stream is None:
-                self.set_error(_("No Streams Found"), _("No addon has a stream for this episode"))
+                self.chrome.set_error(_("No Streams Found"), _("No addon has a stream for this episode"))
                 return
             self.session.reset_for_video(video.id, stream)
             await self.start()
@@ -462,42 +463,14 @@ class PlayerPage(Adw.NavigationPage):
             self.task.cancel()
         self.task = asyncio.create_task(self.switch_episode(target))
 
-    def set_status(self, title: str):
-        self.failed = False
-        self.opening = True
-        self.cache_percent = None
-        self.status_label.set_label(title)
-        self.update_status()
-
-    def set_error(self, title: str, detail: str):
-        self.failed = True
-        self.error_label.set_label(title)
-        self.error_detail.set_label(detail)
-        self.error_detail.set_visible(bool(detail))
-        self.update_status()
-        self.show_ui(stay=True)
-
-    def update_status(self):
-        if self.failed:
-            self.status_stack.set_visible_child_name("error")
-            self.status_stack.set_visible(True)
-            return
-        loading = self.opening or self.waiting_for_cache
-        self.status_stack.set_visible_child_name("loading")
-        self.status_stack.set_visible(loading)
-        if loading:
-            self.status_detail.set_label(self.session.status_detail(self.cache_percent))
-            self.status_detail.set_visible(bool(self.status_detail.get_label()))
-
     def on_playback_restart(self, widget):
-        if self.opening:
+        if self.chrome.opening:
             print(f"player: hwdec {widget.get('hwdec-current', 'unknown') or 'no'}")
             self.progress.remember_stream(self.session.stream)
             if not self.advisory_done:
                 asyncio.create_task(self.show_advisory())
-        self.opening = False
+        self.chrome.mark_opened()
         self.session.mark_played()
-        self.update_status()
         self.fit_window()
         self.lock_aspect()
 
@@ -525,26 +498,15 @@ class PlayerPage(Adw.NavigationPage):
         self.resize_animations = animate_window_size(self.window, width, height)
 
     def on_status_tick(self):
-        if self.status_stack.get_visible() and not self.failed:
-            self.update_status()
+        if self.status_stack.get_visible() and not self.chrome.failed:
+            self.chrome.update_status()
         return GLib.SOURCE_CONTINUE
-
-    def show_icon_indicator(self, icon: str):
-        if self.opening:
-            return
-        self.icon_indicator.set_from_icon_name(icon)
-        self.revealer_icon_indicator.set_reveal_child(True)
-        GLib.timeout_add(INDICATOR_MS, self.hide_icon_indicator)
-
-    def hide_icon_indicator(self):
-        self.revealer_icon_indicator.set_reveal_child(False)
-        return GLib.SOURCE_REMOVE
 
     def show_icon_if_asked(self, icon: str):
         user_data = self.video_widget.get("user-data", {})
         if user_data.get("show-icon") == "yes":
             self.video_widget.run("del", "user-data/show-icon")
-            self.show_icon_indicator(icon)
+            self.chrome.show_icon_indicator(icon)
 
 
     def update_progress(self, position: float):
@@ -584,7 +546,7 @@ class PlayerPage(Adw.NavigationPage):
         pause = "cine-playback-pause-symbolic"
         self.play_pause_btn.set_icon_name(play if paused else pause)
         self.play_pause_btn.update_property([Gtk.AccessibleProperty.LABEL], [_("Play") if paused else _("Pause")])
-        self.show_icon_indicator(pause if paused else play)
+        self.chrome.show_icon_indicator(pause if paused else play)
 
     def update_subtitle_icon(self):
         visible = self.video_widget.get("sub-visibility", True)
@@ -605,14 +567,9 @@ class PlayerPage(Adw.NavigationPage):
         elif name == "pause":
             self.on_pause_changed(bool(value))
         elif name == "paused-for-cache":
-            self.waiting_for_cache = bool(value)
-            if self.waiting_for_cache:
-                self.status_label.set_label(_("Buffering"))
-            self.update_status()
+            self.chrome.set_buffering(bool(value))
         elif name == "cache-buffering-state":
-            self.cache_percent = value
-            if self.status_stack.get_visible():
-                self.update_status()
+            self.chrome.set_cache_percent(value)
         elif name == "track-list":
             self.tracks_controller.set_tracks(value)
         elif name == "chapter-list":
@@ -644,7 +601,7 @@ class PlayerPage(Adw.NavigationPage):
         if self.playlist.can_next:
             self.play_episode(1)
         else:
-            self.show_ui(stay=True)
+            self.chrome.show_ui(stay=True)
 
     @Gtk.Template.Callback()
     def on_up_next_play(self, up_next):
@@ -663,57 +620,15 @@ class PlayerPage(Adw.NavigationPage):
             self.skip_pause_changes -= 1
             return
         self.paused = paused
-        self.restart_pause_screen()
+        self.chrome.restart_pause_screen(self.meta, self.video)
         self.app.mpris.update()
         self.set_inhibit(not paused)
         self.update_play_pause(paused)
         if paused:
-            self.show_ui(stay=True)
+            self.chrome.show_ui(stay=True)
             self.save_progress()
         else:
-            self.hide_ui_timeout()
-
-    def restart_pause_screen(self):
-        self.pause_ready = False
-        if self.pause_source:
-            GLib.source_remove(self.pause_source)
-            self.pause_source = 0
-        if self.paused and not self.opening and not self.failed and self.duration > 0:
-            self.pause_source = GLib.timeout_add_seconds(PAUSE_SCREEN_S, self.on_pause_screen_ready)
-        self.update_pause_screen()
-
-    def on_pause_screen_ready(self):
-        self.pause_source = 0
-        self.pause_ready = True
-        self.fill_pause_screen()
-        self.hide_ui()
-        return GLib.SOURCE_REMOVE
-
-    def fill_pause_screen(self):
-        self.pause_title.set_label(self.meta.name)
-        self.pause_title.set_visible(self.meta.logo_paintable is None)
-        has_episode = self.video is not None and (self.video.season or self.video.episode)
-        if has_episode:
-            self.pause_episode_info.set_label(_("S{season} E{episode}").format(
-                season=self.video.season, episode=self.video.episode))
-        self.pause_episode_info.set_visible(bool(has_episode))
-        episode_title = self.video.title if self.video is not None else ""
-        self.pause_episode_title.set_label(episode_title)
-        self.pause_episode_title.set_visible(bool(episode_title))
-        description = (self.video.overview if self.video is not None else "") or self.meta.description
-        self.pause_description.set_label(description)
-        self.pause_description.set_visible(bool(description))
-
-    def update_pause_screen(self):
-        menus = (self.volume_menu_btn, self.subtitles_menu_btn, self.audio_tracks_menu_btn,
-                 self.video_tracks_menu_btn, self.chapters_menu_btn, self.options_menu_btn)
-        visible = (
-            self.pause_ready
-            and not self.revealer_ui.get_reveal_child()
-            and not self.opening
-            and not any(button.get_active() for button in menus)
-        )
-        self.pause_screen.set_reveal_child(visible)
+            self.chrome.hide_ui_timeout()
 
     def on_volume_property(self, value: float):
         volume = int(value)
@@ -763,60 +678,6 @@ class PlayerPage(Adw.NavigationPage):
         self.volume_menu_btn.set_icon_name(icon)
         return icon
 
-
-    def show_ui(self, stay: bool = False):
-        if self.window is not None:
-            self.window.set_cursor(None)
-        self.revealer_ui.set_reveal_child(True)
-        self.update_pause_screen()
-        if stay:
-            self.cancel_hide()
-        else:
-            self.hide_ui_timeout()
-
-    def cancel_hide(self):
-        if self.hide_source:
-            GLib.source_remove(self.hide_source)
-            self.hide_source = 0
-
-    def hide_ui_timeout(self, seconds: int = HIDE_UI_S):
-        self.cancel_hide()
-        self.hide_source = GLib.timeout_add_seconds(seconds, self.hide_ui)
-
-    def hide_ui(self):
-        self.hide_source = 0
-        menus = (self.volume_menu_btn, self.subtitles_menu_btn, self.audio_tracks_menu_btn,
-                 self.video_tracks_menu_btn, self.chapters_menu_btn, self.options_menu_btn)
-        active_or_hover = (
-            (self.paused and not self.pause_ready)
-            or self.failed
-            or self.motion_controls.props.contains_pointer
-            or self.motion_header.props.contains_pointer
-            or any(button.get_active() for button in menus)
-        )
-        if active_or_hover:
-            return GLib.SOURCE_REMOVE
-        self.revealer_ui.set_reveal_child(False)
-        self.seek_preview.hide()
-        self.update_pause_screen()
-        if self.window is not None and self.window.is_fullscreen() and self.window.get_visible_dialog() is None:
-            self.window.set_cursor(Gdk.Cursor.new_from_name("none"))
-        return GLib.SOURCE_REMOVE
-
-    def on_menu_active_changed(self, button, pspec):
-        self.update_pause_screen()
-        if not button.get_active():
-            self.hide_ui_timeout()
-
-    def is_hovering_ui(self):
-        hovering = self.motion_controls.props.contains_pointer or self.motion_header.props.contains_pointer
-        return hovering and not self.motion_separator.props.contains_pointer
-
-    def on_motion(self, controller, x, y):
-        position = (round(x), round(y))
-        if self.last_motion != position and not self.click_holding:
-            self.last_motion = position
-            self.show_ui(stay=self.paused and not self.pause_ready)
 
 
     @property
@@ -881,7 +742,7 @@ class PlayerPage(Adw.NavigationPage):
             self.window.fullscreen()
         elif not fullscreen and self.window.is_fullscreen():
             self.window.unfullscreen()
-        self.hide_ui_timeout()
+        self.chrome.hide_ui_timeout()
 
     def on_window_fullscreen_changed(self, window, pspec):
         if self.video_widget.get("fullscreen", False) != window.is_fullscreen():
@@ -894,7 +755,7 @@ class PlayerPage(Adw.NavigationPage):
 
     def seek_relative(self, seconds: float):
         self.video_widget.seek_relative(seconds)
-        self.show_ui()
+        self.chrome.show_ui()
 
     def show_speed_text(self, text: str, duration: str = "1000"):
         self.video_widget.show_text(text, duration)
@@ -923,8 +784,8 @@ class PlayerPage(Adw.NavigationPage):
             self.set_space_holding(False)
 
         if name in ("Tab", "ISO_Left_Tab", "Return", "KP_Enter"):
-            self.show_ui()
-            self.hide_ui_timeout(3)
+            self.chrome.show_ui()
+            self.chrome.hide_ui_timeout(3)
             self.set_space_holding(False)
             return Gdk.EVENT_PROPAGATE
 
@@ -993,10 +854,10 @@ class PlayerPage(Adw.NavigationPage):
         if button in ("MBTN_BACK", "MBTN_FORWARD"):
             self.video_widget.command("keypress", button)
             return
-        self.show_ui()
+        self.chrome.show_ui()
 
     def on_click_released(self, gesture, n_press, x, y, button):
-        if button in ("MBTN_BACK", "MBTN_FORWARD") or self.is_hovering_ui():
+        if button in ("MBTN_BACK", "MBTN_FORWARD") or self.chrome.is_hovering_ui():
             return
         if self.click_holding:
             return
@@ -1008,7 +869,7 @@ class PlayerPage(Adw.NavigationPage):
             self.video_widget.command("keypress", button)
 
     def on_click_hold(self, gesture, x, y):
-        if self.space_holding or self.is_hovering_ui():
+        if self.space_holding or self.chrome.is_hovering_ui():
             return
         self.click_holding = True
         self.start_fast_playback()
@@ -1058,7 +919,7 @@ class PlayerPage(Adw.NavigationPage):
         if self.syncing_progress:
             return
         self.video_widget.seek_absolute(adjustment.get_value())
-        self.show_ui(stay=self.paused)
+        self.chrome.show_ui(stay=self.paused)
 
     def on_progress_pressed(self, *args):
         self.playing_on_press = not self.paused

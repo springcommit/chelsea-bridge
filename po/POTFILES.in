@@ -67,6 +67,7 @@ src/pages/stash/page.blp
 src/pages/stash/page.py
 src/pages/player/advisory.py
 src/pages/player/bindings.py
+src/pages/player/chrome.py
 src/pages/player/options.blp
 src/pages/player/page.blp
 src/pages/player/page.py

@@ -2,6 +2,7 @@ player_sources = [
   '__init__.py',
   'advisory.py',
   'bindings.py',
+  'chrome.py',
   'gl_context.py',
   'options.py',
   'page.py',
