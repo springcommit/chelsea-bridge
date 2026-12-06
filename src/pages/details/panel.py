@@ -8,12 +8,12 @@ from .streams_view import StreamsView
 
 
 def streams_page(meta: models.Meta, video: models.Video | None, root: bool,
-                 integration=None) -> Adw.NavigationPage:
+                 integration=None, on_play=None) -> Adw.NavigationPage:
     title = (video.title or _("Episode {}").format(video.episode)) if video is not None else _("Streams")
     header = Adw.HeaderBar(show_back_button=not root)
     toolbar = Adw.ToolbarView()
     toolbar.add_top_bar(header)
-    toolbar.set_content(StreamsView(meta, video, integration=integration))
+    toolbar.set_content(StreamsView(meta, video, integration=integration, on_play=on_play))
     return Adw.NavigationPage(title=title, tag="streams", child=toolbar)
 
 
@@ -35,17 +35,21 @@ class EpisodesPanel(Adw.Bin):
         self.seasons = []
         self.episodes_by_season = {}
         self.syncing_seasons = False
+        self.on_play = None
 
-    def set_meta(self, meta: models.Meta, integration=None):
+    def set_meta(self, meta: models.Meta, integration=None, on_play=None,
+                 current_video: models.Video | None = None):
         self.meta = meta
         self.integration = integration or self.app.media.for_meta(meta.id)
+        self.on_play = on_play
         if meta.is_series:
-            self.fill_seasons()
+            self.fill_seasons(current_video=current_video)
             self.nav.replace([self.episodes_page])
         else:
-            self.nav.replace([streams_page(meta, None, root=True, integration=self.integration)])
+            self.nav.replace([streams_page(meta, None, root=True, integration=self.integration,
+                                           on_play=self.on_play)])
 
-    def fill_seasons(self):
+    def fill_seasons(self, current_video: models.Video | None = None):
         by_season = {}
         for video in self.meta.videos:
             by_season.setdefault(video.season, []).append(video)
@@ -53,8 +57,10 @@ class EpisodesPanel(Adw.Bin):
         self.seasons = sorted(by_season, key=lambda season: (season == 0, season))
         labels = [_("Specials") if season == 0 else _("Season {}").format(season) for season in self.seasons]
 
-        item = self.integration.libraryItem(self.meta.id)
-        current = self.integration.getModel('Video', item.video_id) if item and item.video_id else None
+        current = current_video
+        if current is None:
+            item = self.integration.libraryItem(self.meta.id)
+            current = self.integration.getModel('Video', item.video_id) if item and item.video_id else None
         season = current.season if current is not None else (self.seasons[0] if self.seasons else 0)
         selected = self.seasons.index(season) if season in self.seasons else 0
 
@@ -78,12 +84,22 @@ class EpisodesPanel(Adw.Bin):
             self.episode_list.append(EpisodeRow(video))
         self.episodes_stack.set_visible_child_name("list")
 
+    def show_episodes(self, current_video: models.Video | None = None):
+        if self.meta is None or not self.meta.is_series:
+            return
+        self.nav.pop_to_tag("episodes")
+        if current_video is not None and current_video.season in self.seasons:
+            index = self.seasons.index(current_video.season)
+            if self.season_dropdown.get_selected() != index:
+                self.season_dropdown.set_selected(index)
+
     def show_streams(self, video: models.Video | None):
         if self.meta is None or not self.meta.is_series:
             return
         self.nav.pop_to_tag("episodes")
         if video is not None:
-            self.nav.push(streams_page(self.meta, video, root=False, integration=self.integration))
+            self.nav.push(streams_page(self.meta, video, root=False, integration=self.integration,
+                                       on_play=self.on_play))
 
     @Gtk.Template.Callback()
     def on_season_changed(self, dropdown, pspec):

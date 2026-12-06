@@ -23,11 +23,13 @@ class StreamsView(Adw.Bin):
     stack = Gtk.Template.Child()
     list = Gtk.Template.Child()
 
-    def __init__(self, meta: models.Meta, video: models.Video | None = None, integration=None, **kwargs):
+    def __init__(self, meta: models.Meta, video: models.Video | None = None, integration=None,
+                 on_play=None, **kwargs):
         super().__init__(**kwargs)
         self.meta = meta
         self.video = video
         self.video_id = video.id if video is not None else (meta.default_video_id or meta.id)
+        self.on_play = on_play
         app = Gio.Application.get_default()
         self.integration = integration or app.media.for_meta(meta.id)
         self.group_by_source = app.settings.get_boolean("group-streams")
@@ -122,6 +124,9 @@ class StreamsView(Adw.Bin):
         if stream.is_external:
             uri = stream.external_url or f"https://www.youtube.com/watch?v={stream.yt_id}"
             app.activate_action("open_uri", GLib.Variant("s", uri))
+            return
+        if self.on_play is not None:
+            self.on_play(self.video, stream, from_start)
             return
         player_launcher.play_stream(app, self.meta, self.video, self.video_id, stream, from_start=from_start)
 
