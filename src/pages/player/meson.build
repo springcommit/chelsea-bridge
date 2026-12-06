@@ -4,6 +4,7 @@ player_sources = [
   'bindings.py',
   'chrome.py',
   'gl_context.py',
+  'input_controller.py',
   'options.py',
   'page.py',
   'playlist.py',

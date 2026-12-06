@@ -1,23 +1,22 @@
 import asyncio
 from gettext import gettext as _
 
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
-from ...languages import code_list
 from ...formats import duration_text, episode_code
 from ...components.hero import HeroLogo
 from ...integrations import models
+from ...languages import code_list
 from .advisory import AdvisoryOverlay, content_warnings
 from .bindings import (
     MESSAGE_ESCAPE,
     MESSAGE_NEXT_EPISODE,
     MESSAGE_PREVIOUS_EPISODE,
-    MOUSE_BUTTONS,
     build_bindings,
-    key_combo,
     nonrepeatable_keys,
 )
 from .chrome import PlayerChromeController
+from .input_controller import MAX_VOLUME, PlayerInputController
 from .options import OptionsButton
 from .playlist import EpisodeNavigator
 from .progress import ProgressTracker
@@ -31,8 +30,6 @@ from .window_size import animate_window_size, video_shaped_size
 
 SAVE_INTERVAL_S = 10
 STATUS_INTERVAL_MS = 1000
-SPACE_HOLD_MS = 500
-MAX_VOLUME = 150
 
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/player/page.ui')
@@ -86,12 +83,10 @@ class PlayerPage(Adw.NavigationPage):
     def __init__(self, meta: models.Meta, video: models.Video | None, video_id: str,
                  stream: models.Stream, from_start: bool = False, **kwargs):
         super().__init__(**kwargs)
-        self.from_start = from_start
         app = Gio.Application.get_default()
         self.app = app
         self.settings = app.settings
         self.integration = app.media.for_meta(meta.id)
-        self.engine = app.engine
         self.meta = meta
         self.video = video
         self.video_id = video_id
@@ -99,7 +94,7 @@ class PlayerPage(Adw.NavigationPage):
         episodes = list(meta.videos) if meta.is_series else []
 
         self.session = StreamSession(
-            self.integration, self.engine, app.start_engine, meta.type, video_id, stream, self.tracked)
+            self.integration, app.engine, app.start_engine, meta.type, video_id, stream, self.tracked)
         self.playlist = EpisodeNavigator(episodes, video, video_id)
         self.progress = ProgressTracker(
             self.integration, app.playback_memory, self.settings, meta, video_id, self.tracked, from_start)
@@ -113,27 +108,17 @@ class PlayerPage(Adw.NavigationPage):
         self.window_fitted = False
         self.resize_animations = []
         self.advisory_done = False
+        self.advisory_task = None
         self.task = None
         self.status_source = 0
         self.save_source = 0
-        self.space_source = 0
         self.inhibit_cookie = 0
         self.window = None
         self.window_handlers = []
+        self.popped_handler = 0
         self.syncing_volume = False
         self.syncing_progress = False
         self.show_remaining = self.settings.get_boolean("show-remaining")
-        self.fine_tuning = False
-        self.playing_on_press = False
-        self.skip_pause_changes = 0
-        self.click_holding = False
-        self.space_pressed = False
-        self.space_holding = False
-        self.normal_speed = 1.0
-        self.wheel_y = 0.0
-        self.pressed_keys = set()
-        preferred_subtitles = code_list(self.settings.get_string("subtitle-language"))
-        hide_other_subtitles = self.settings.get_boolean("hide-other-subtitles")
 
         hwdec = hwdec_option(self.settings.get_boolean("hardware-decoding"))
         options = {"hwdec": hwdec, "volume": self.settings.get_double("volume")}
@@ -150,7 +135,7 @@ class PlayerPage(Adw.NavigationPage):
         self.video_widget.connect("message", self.on_message)
         self.video_widget.connect("playback-restart", self.on_playback_restart)
         self.video_widget.run("load-input-conf", f"memory://{build_bindings()}")
-        self.nonrepeat_keys = nonrepeatable_keys(self.video_widget.get("input-bindings", []))
+        nonrepeat_keys = nonrepeatable_keys(self.video_widget.get("input-bindings", []))
         self.video_bin.set_child(self.video_widget)
         self.options_menu_btn.video = self.video_widget
 
@@ -159,6 +144,8 @@ class PlayerPage(Adw.NavigationPage):
         self.volume_scale_adj.set_value(self.settings.get_double("volume"))
         self.video_progress_adj.connect("value-changed", self.on_progress_changed)
 
+        preferred_subtitles = code_list(self.settings.get_string("subtitle-language"))
+        hide_other_subtitles = self.settings.get_boolean("hide-other-subtitles")
         self.tracks_controller = TrackController(
             self.video_progress_scale, self.subtitles_menu_btn, self.audio_tracks_menu_btn,
             self.video_tracks_menu_btn, self.chapters_menu_btn,
@@ -186,12 +173,9 @@ class PlayerPage(Adw.NavigationPage):
                 self.video_widget.get("width", 1280), self.video_widget.get("height", 720)),
             get_duration=lambda: self.duration,
             get_chapters=lambda: self.tracks_controller.chapters,
-            is_fine_tuning=lambda: self.fine_tuning,
+            is_fine_tuning=lambda: self.input.fine_tuning,
             on_seek=self.video_widget.seek_absolute,
         )
-
-        self.setup_controllers()
-
         menu_buttons = (
             self.volume_menu_btn,
             self.subtitles_menu_btn,
@@ -208,13 +192,34 @@ class PlayerPage(Adw.NavigationPage):
             self.pause_screen, self.pause_title, self.pause_episode_info,
             self.pause_episode_title, self.pause_description, menu_buttons,
             is_paused=lambda: self.paused,
-            is_click_holding=lambda: self.click_holding,
+            is_click_holding=lambda: self.input.click_holding,
             get_duration=lambda: self.duration,
             get_status_detail=self.session.status_detail,
             on_hide_overlays=self.seek_preview.hide,
             on_set_cursor=lambda cursor: self.window.set_cursor(cursor) if self.window is not None else None,
             is_fullscreen=lambda: self.window is not None and self.window.is_fullscreen(),
             has_visible_dialog=lambda: self.window is not None and self.window.get_visible_dialog() is not None,
+        )
+        self.input = PlayerInputController(
+            self.window_handle, self.video_overlay, self.volume_menu_btn,
+            self.volume_scale, self.volume_scale_adj, self.video_progress_scale,
+            nonrepeat_keys,
+            app_has_accel=lambda accel: bool(self.app.get_actions_for_accel(accel)),
+            has_visible_dialog=lambda: self.window is not None and self.window.get_visible_dialog() is not None,
+            get_focus=lambda: self.window.get_focus() if self.window is not None else None,
+            is_hovering_ui=self.chrome.is_hovering_ui,
+            is_paused=lambda: self.paused,
+            on_command=self.video_widget.command,
+            on_set_paused=self.video_widget.set_paused,
+            on_toggle_pause=self.toggle_pause,
+            on_toggle_mute=self.video_widget.toggle_mute,
+            on_go_chapter_start=self.seek_preview.go_to_chapter_start,
+            on_show_ui=self.chrome.show_ui,
+            on_hide_ui_timeout=self.chrome.hide_ui_timeout,
+            on_show_speed_text=self.video_widget.show_text,
+            on_set_speed=self.video_widget.set_speed,
+            on_get_speed=lambda: self.video_widget.get("speed", 1.0),
+            on_set_targetable=self.set_can_target,
         )
 
         self.logo_task = app.images.startThumbnail(meta, "logo", "logo_paintable")
@@ -227,60 +232,12 @@ class PlayerPage(Adw.NavigationPage):
         self.update_volume_icon()
         self.chrome.set_status(_("Opening Stream"))
 
-    def setup_controllers(self):
-        for number, button in MOUSE_BUTTONS.items():
-            click = Gtk.GestureClick(button=number)
-            click.connect("pressed", self.on_click_pressed, button)
-            click.connect("released", self.on_click_released, button)
-            self.video_overlay.add_controller(click)
-
-        long_press = Gtk.GestureLongPress()
-        long_press.connect("pressed", self.on_click_hold)
-        long_press.connect("end", self.cancel_click_hold)
-        long_press.connect("cancelled", self.cancel_click_hold)
-        self.window_handle.add_controller(long_press)
-
-        for controller in self.window_handle.observe_controllers():
-            if isinstance(controller, Gtk.GestureClick):
-                controller.set_propagation_phase(Gtk.PropagationPhase.NONE)
-                controller.set_button(9)
-
-        wheel = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
-        wheel.connect("scroll", self.on_video_scroll)
-        self.video_overlay.add_controller(wheel)
-
-        volume_wheel = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
-        volume_wheel.connect("scroll", self.on_volume_scroll)
-        self.volume_scale.add_controller(volume_wheel)
-
-        volume_middle_click = Gtk.GestureClick(button=2)
-        volume_middle_click.connect("pressed", lambda *args: self.video_widget.toggle_mute())
-        self.volume_menu_btn.add_controller(volume_middle_click)
-
-        progress_middle_click = Gtk.GestureClick(button=2)
-        progress_middle_click.connect("pressed", self.seek_preview.go_to_chapter_start)
-        self.video_progress_scale.add_controller(progress_middle_click)
-
-        for controller in self.video_progress_scale.observe_controllers():
-            if isinstance(controller, Gtk.GestureDrag):
-                controller.connect("drag-begin", self.on_progress_pressed)
-                controller.connect("drag-end", self.on_progress_released)
-            if isinstance(controller, Gtk.GestureLongPress):
-                controller.connect("pressed", lambda *args: setattr(self, "fine_tuning", True))
-                controller.connect("end", lambda *args: setattr(self, "fine_tuning", False))
-
-        self.keys = Gtk.EventControllerKey()
-        self.keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        self.keys.connect("key-pressed", self.on_key_event, "keypress")
-        self.keys.connect("key-released", self.on_key_event, "keyup")
-
-
     def on_shown(self, page):
         if self.started:
             return
         self.started = True
         self.window = self.get_root()
-        self.window.add_controller(self.keys)
+        self.input.attach_window(self.window)
         self.popped_handler = self.window.connect_page_popped(self.on_popped)
         self.window_handlers = [
             self.window.connect("notify::fullscreened", self.on_window_fullscreen_changed),
@@ -307,14 +264,14 @@ class PlayerPage(Adw.NavigationPage):
         self.skip_controller.close()
         self.tracks_controller.cancel()
         self.chrome.close()
+        self.input.close()
         self.app.images.stopThumbnail(self.meta, self.logo_task, "logo_paintable")
         self.save_progress()
         if self.app.player_page is self:
             self.app.player_page = None
         self.app.mpris.detach(self)
         if self.window is not None:
-            if self.keys.get_widget() is self.window:
-                self.window.remove_controller(self.keys)
+            self.input.detach_window(self.window)
             for handler in self.window_handlers:
                 self.window.disconnect(handler)
             if self.window.is_fullscreen():
@@ -322,13 +279,20 @@ class PlayerPage(Adw.NavigationPage):
             self.window.set_cursor(None)
             self.window.aspect_lock.set_ratio(0)
         self.set_inhibit(False)
-        for name in ("status_source", "save_source", "space_source"):
+        for name in ("status_source", "save_source"):
             source = getattr(self, name)
             if source:
                 GLib.source_remove(source)
                 setattr(self, name, 0)
+        for animation in self.resize_animations:
+            animation.skip()
+        self.resize_animations = []
+        if self.advisory_task:
+            self.advisory_task.cancel()
+            self.advisory_task = None
         if self.task:
             self.task.cancel()
+            self.task = None
         self.settings.set_double("volume", self.volume_scale_adj.get_value())
         self.video_widget.shutdown()
         self.seek_preview.shutdown()
@@ -426,6 +390,11 @@ class PlayerPage(Adw.NavigationPage):
             self.save_progress()
         return GLib.SOURCE_CONTINUE
 
+    def on_status_tick(self):
+        if self.status_stack.get_visible() and not self.chrome.failed:
+            self.chrome.update_status()
+        return GLib.SOURCE_CONTINUE
+
     async def switch_episode(self, video: models.Video):
         if self.switching:
             return
@@ -468,7 +437,7 @@ class PlayerPage(Adw.NavigationPage):
             print(f"player: hwdec {widget.get('hwdec-current', 'unknown') or 'no'}")
             self.progress.remember_stream(self.session.stream)
             if not self.advisory_done:
-                asyncio.create_task(self.show_advisory())
+                self.advisory_task = asyncio.create_task(self.show_advisory())
         self.chrome.mark_opened()
         self.session.mark_played()
         self.fit_window()
@@ -497,17 +466,11 @@ class PlayerPage(Adw.NavigationPage):
             animation.skip()
         self.resize_animations = animate_window_size(self.window, width, height)
 
-    def on_status_tick(self):
-        if self.status_stack.get_visible() and not self.chrome.failed:
-            self.chrome.update_status()
-        return GLib.SOURCE_CONTINUE
-
     def show_icon_if_asked(self, icon: str):
         user_data = self.video_widget.get("user-data", {})
         if user_data.get("show-icon") == "yes":
             self.video_widget.run("del", "user-data/show-icon")
             self.chrome.show_icon_indicator(icon)
-
 
     def update_progress(self, position: float):
         self.syncing_progress = True
@@ -547,13 +510,6 @@ class PlayerPage(Adw.NavigationPage):
         self.play_pause_btn.set_icon_name(play if paused else pause)
         self.play_pause_btn.update_property([Gtk.AccessibleProperty.LABEL], [_("Play") if paused else _("Pause")])
         self.chrome.show_icon_indicator(pause if paused else play)
-
-    def update_subtitle_icon(self):
-        visible = self.video_widget.get("sub-visibility", True)
-        selected = self.video_widget.get("sid", False)
-        icon = "cine-subtitles-symbolic" if visible and selected else "cine-subtitles-off-symbolic"
-        self.subtitles_menu_btn.set_icon_name(icon)
-        return icon
 
     def on_property_changed(self, widget, name, value):
         if name == "time-pos" and value is not None:
@@ -603,21 +559,12 @@ class PlayerPage(Adw.NavigationPage):
         else:
             self.chrome.show_ui(stay=True)
 
-    @Gtk.Template.Callback()
-    def on_up_next_play(self, up_next):
-        self.play_episode(1)
-
-    @Gtk.Template.Callback()
-    def on_skip_clicked(self, button):
-        self.skip_controller.skip_current()
-
     def on_pause_changed(self, paused: bool):
         at_end = self.duration - self.position <= END_MARGIN_S
         if not paused and at_end and self.video_widget.get("eof-reached", False):
             self.video_widget.seek_absolute(0)
-            self.skip_pause_changes = 0
-        if self.skip_pause_changes > 0:
-            self.skip_pause_changes -= 1
+            self.input.scrub_guard.reset()
+        if self.input.scrub_guard.consume_if_guarded():
             return
         self.paused = paused
         self.chrome.restart_pause_screen(self.meta, self.video)
@@ -657,12 +604,6 @@ class PlayerPage(Adw.NavigationPage):
             elif self.window is not None:
                 self.window.pop_page()
 
-
-    @Gtk.Template.Callback()
-    def on_chapters_menu_active(self, button, pspec):
-        if button.get_active():
-            self.tracks_controller.sync_chapter_state()
-
     def update_volume_icon(self):
         volume = self.volume_scale_adj.get_value()
         if self.mute_toggle_btn.get_active() or volume == 0:
@@ -677,8 +618,6 @@ class PlayerPage(Adw.NavigationPage):
             icon = "cine-volume-overamp-symbolic"
         self.volume_menu_btn.set_icon_name(icon)
         return icon
-
-
 
     @property
     def is_paused(self) -> bool:
@@ -726,6 +665,10 @@ class PlayerPage(Adw.NavigationPage):
     def seek_absolute(self, seconds: float) -> None:
         self.video_widget.seek_absolute(seconds)
 
+    def seek_relative(self, seconds: float):
+        self.video_widget.seek_relative(seconds)
+        self.chrome.show_ui()
+
     def set_volume(self, fraction: float) -> None:
         self.volume_scale_adj.set_value(fraction * 100)
 
@@ -750,170 +693,7 @@ class PlayerPage(Adw.NavigationPage):
 
     def on_window_active_changed(self, window, pspec):
         if not window.is_active():
-            self.cancel_click_hold()
-            self.set_space_holding(False)
-
-    def seek_relative(self, seconds: float):
-        self.video_widget.seek_relative(seconds)
-        self.chrome.show_ui()
-
-    def show_speed_text(self, text: str, duration: str = "1000"):
-        self.video_widget.show_text(text, duration)
-
-    def start_fast_playback(self):
-        self.video_widget.set_paused(False)
-        self.normal_speed = self.video_widget.get("speed", 1.0)
-        fast = self.normal_speed * 2
-        self.video_widget.set_speed(fast)
-        self.show_speed_text(f"{fast:g}× ⯈⯈", "100000000")
-
-    def stop_fast_playback(self):
-        self.video_widget.set_speed(self.normal_speed)
-        self.show_speed_text(f"{self.normal_speed:g}×")
-
-
-    def on_key_event(self, controller, keyval, keycode, state, kind):
-        if self.window is not None and self.window.get_visible_dialog() is not None:
-            return Gdk.EVENT_PROPAGATE
-        focus = self.window.get_focus() if self.window is not None else None
-        if isinstance(focus, Gtk.Text):
-            return Gdk.EVENT_PROPAGATE
-
-        name = Gdk.keyval_name(keyval)
-        if self.space_holding and kind == "keyup":
-            self.set_space_holding(False)
-
-        if name in ("Tab", "ISO_Left_Tab", "Return", "KP_Enter"):
-            self.chrome.show_ui()
-            self.chrome.hide_ui_timeout(3)
-            self.set_space_holding(False)
-            return Gdk.EVENT_PROPAGATE
-
-        accel = Gtk.accelerator_name(keyval, state & Gtk.accelerator_get_default_mod_mask())
-        if self.app.get_actions_for_accel(accel):
-            self.set_space_holding(False)
-            return Gdk.EVENT_PROPAGATE
-
-        combo = key_combo(keyval, state)
-        if not combo:
-            return Gdk.EVENT_PROPAGATE
-
-        if kind == "keypress":
-            if combo in self.nonrepeat_keys and combo in self.pressed_keys:
-                return Gdk.EVENT_STOP
-            self.pressed_keys.add(combo)
-        else:
-            self.pressed_keys.discard(combo)
-
-        if combo == "SPACE":
-            self.on_space(kind)
-            return Gdk.EVENT_STOP
-
-        self.video_widget.command(kind, combo)
-        return Gdk.EVENT_STOP
-
-    def on_space(self, kind: str):
-        if kind == "keypress":
-            if self.space_pressed:
-                return
-            self.space_pressed = True
-            self.space_source = GLib.timeout_add(SPACE_HOLD_MS, self.on_space_held)
-            return
-        if self.space_source:
-            GLib.source_remove(self.space_source)
-            self.space_source = 0
-        if not self.space_holding:
-            self.video_widget.command("keypress", "SPACE")
-        self.space_pressed = False
-        self.space_holding = False
-
-    def on_space_held(self):
-        self.space_source = 0
-        self.set_space_holding(True)
-        return GLib.SOURCE_REMOVE
-
-    def set_space_holding(self, hold: bool):
-        if hold:
-            if self.click_holding:
-                return
-            self.set_can_target(False)
-            self.space_holding = True
-            self.start_fast_playback()
-            return
-        self.set_can_target(True)
-        if self.space_source:
-            GLib.source_remove(self.space_source)
-            self.space_source = 0
-        if self.space_pressed:
-            self.space_pressed = False
-            self.stop_fast_playback()
-
-
-    def on_click_pressed(self, gesture, n_press, x, y, button):
-        self.skip_pause_changes = 0
-        if button in ("MBTN_BACK", "MBTN_FORWARD"):
-            self.video_widget.command("keypress", button)
-            return
-        self.chrome.show_ui()
-
-    def on_click_released(self, gesture, n_press, x, y, button):
-        if button in ("MBTN_BACK", "MBTN_FORWARD") or self.chrome.is_hovering_ui():
-            return
-        if self.click_holding:
-            return
-        if n_press == 2 and button == "MBTN_LEFT":
-            self.video_widget.command("keypress", "MBTN_LEFT_DBL")
-        elif n_press == 1 and button == "MBTN_RIGHT":
-            self.toggle_pause()
-        elif n_press == 1 and button == "MBTN_MID":
-            self.video_widget.command("keypress", button)
-
-    def on_click_hold(self, gesture, x, y):
-        if self.space_holding or self.chrome.is_hovering_ui():
-            return
-        self.click_holding = True
-        self.start_fast_playback()
-
-    def cancel_click_hold(self, *args):
-        if not self.click_holding:
-            return
-        self.click_holding = False
-        self.stop_fast_playback()
-
-    def on_video_scroll(self, controller, dx, dy):
-        self.skip_pause_changes = 0
-        event = controller.get_current_event()
-        if event.get_modifier_state() & Gdk.ModifierType.SHIFT_MASK:
-            return True
-        if event.get_unit() == Gdk.ScrollUnit.SURFACE:
-            dy *= 0.1
-        self.wheel_y += dy
-        if abs(self.wheel_y) < 1:
-            return True
-        going_up = self.wheel_y < 0
-        if event.get_relative_direction() == Gdk.ScrollRelativeDirection.INVERTED:
-            going_up = not going_up
-        self.wheel_y = 0.0
-        names = []
-        if event.get_modifier_state() & Gdk.ModifierType.CONTROL_MASK:
-            names.append("Ctrl")
-        if event.get_modifier_state() & Gdk.ModifierType.ALT_MASK:
-            names.append("Alt")
-        self.video_widget.command("keypress", "+".join(names + ["WHEEL_UP" if going_up else "WHEEL_DOWN"]))
-        return True
-
-    def scroll_step(self, controller, dy: float, multiplier: int) -> float:
-        event = controller.get_current_event()
-        step = dy if event.get_direction() == Gdk.ScrollDirection.SMOOTH else dy * multiplier
-        if event.get_relative_direction() == Gdk.ScrollRelativeDirection.INVERTED:
-            step = -step
-        return step
-
-    def on_volume_scroll(self, controller, dx, dy):
-        volume = int(self.volume_scale_adj.get_value() - self.scroll_step(controller, dy, 5))
-        self.volume_scale_adj.set_value(max(0, min(volume, MAX_VOLUME)))
-        return True
-
+            self.input.on_window_inactive()
 
     def on_progress_changed(self, adjustment):
         if self.syncing_progress:
@@ -921,17 +701,18 @@ class PlayerPage(Adw.NavigationPage):
         self.video_widget.seek_absolute(adjustment.get_value())
         self.chrome.show_ui(stay=self.paused)
 
-    def on_progress_pressed(self, *args):
-        self.playing_on_press = not self.paused
-        if self.playing_on_press:
-            self.skip_pause_changes += 1
-            self.video_widget.set_paused(True)
+    @Gtk.Template.Callback()
+    def on_up_next_play(self, up_next):
+        self.play_episode(1)
 
-    def on_progress_released(self, *args):
-        if self.playing_on_press:
-            self.skip_pause_changes += 1
-            self.playing_on_press = False
-            self.video_widget.set_paused(False)
+    @Gtk.Template.Callback()
+    def on_skip_clicked(self, button):
+        self.skip_controller.skip_current()
+
+    @Gtk.Template.Callback()
+    def on_chapters_menu_active(self, button, pspec):
+        if button.get_active():
+            self.tracks_controller.sync_chapter_state()
 
     @Gtk.Template.Callback()
     def on_play_clicked(self, button):
