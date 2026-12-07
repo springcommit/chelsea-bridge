@@ -2,7 +2,7 @@ from gettext import gettext as _
 
 from gi.repository import GLib, Gtk
 
-from ..downloads import default_folder
+from ..media_paths import default_folder
 
 
 def folder_label(settings) -> str:

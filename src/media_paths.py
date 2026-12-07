@@ -2,6 +2,8 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
+from gi.repository import GLib
+
 VIDEO_EXTENSIONS = (".mkv", ".mp4", ".avi", ".webm", ".mov", ".m4v", ".ts", ".wmv", ".flv", ".mpg", ".mpeg")
 LIBRARIES = (("Movies", "movies"), ("Shows", "tvshows"))
 MOVIES_DIR = LIBRARIES[0][0]
@@ -11,6 +13,11 @@ IMDB_TAG = re.compile(r"\s*\[imdbid-[^\]]*\]")
 
 def is_video(path: str) -> bool:
     return path.lower().endswith(VIDEO_EXTENSIONS)
+
+
+def default_folder() -> Path:
+    base = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
+    return Path(base or Path.home() / "Downloads") / "Chelsea"
 
 
 def clean_title(name: str) -> str:

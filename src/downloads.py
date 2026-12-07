@@ -10,7 +10,7 @@ from gi.repository import Gio, GLib, GObject
 
 from .constants import HEADERS
 from .integrations import models
-from .media_paths import media_path, unique_path
+from .media_paths import default_folder, media_path, unique_path
 
 CHUNK_SIZE = 256 * 1024
 UPDATE_INTERVAL_S = 0.5
@@ -18,11 +18,6 @@ MAX_RUNNING = 2
 SAVED_FIELDS = ("id", "title", "subtitle", "poster", "meta_id", "meta_type", "video_id",
                 "path", "url", "info_hash", "file_index", "trackers", "headers",
                 "state", "size", "downloaded")
-
-
-def default_folder() -> Path:
-    base = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
-    return Path(base or Path.home() / "Downloads") / "Chelsea"
 
 
 class Downloads(GObject.Object):
