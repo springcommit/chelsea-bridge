@@ -198,6 +198,17 @@ menubutton.cutout-button > button:hover {
   --window-bg-color: rgb(5, 5, 6);
   --window-fg-color: var(--cine-grey);
   --headerbar-bg-color: var(--window-bg-color);
+  --headerbar-fg-color: var(--cine-grey);
+  --headerbar-backdrop-color: var(--sidebar-backdrop-color);
+  --sidebar-bg-color: rgba(25, 25, 27, 0.975);
+  --sidebar-fg-color: var(--cine-grey);
+  --sidebar-backdrop-color: rgb(20, 20, 22);
+  --sidebar-shade-color: rgba(0, 0, 6, 0.25);
+  --sidebar-border-color: rgba(255, 255, 255, 0.08);
+  --view-bg-color: rgb(20, 20, 22);
+  --view-fg-color: var(--cine-grey);
+  --active-toggle-bg-color: rgba(255, 255, 255, 0.16);
+  --active-toggle-fg-color: white;
   --card-bg-color: rgba(60, 60, 62, 0.66);
   --popover-bg-color: rgba(25, 25, 27, 0.975);
   --popover-fg-color: var(--cine-grey);
@@ -251,7 +262,8 @@ window:backdrop .player scale {
 }
 
 .player .osd button:hover:not(.close):not(.maximize):not(.minimize):not(.pill):not(.suggested-action):not(:checked),
-.player .osd menubutton button:checked:not(.close):not(.maximize):not(.minimize):not(.pill):not(.suggested-action):not(.toggle-mute) {
+.player .osd menubutton button:checked:not(.close):not(.maximize):not(.minimize):not(.pill):not(.suggested-action):not(.toggle-mute),
+.player .osd button.toggle:checked:not(.close):not(.maximize):not(.minimize):not(.pill):not(.suggested-action):not(.toggle-mute) {
   background: rgb(from currentColor r g b / calc(alpha * 0.2));
 }
 

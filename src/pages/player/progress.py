@@ -11,8 +11,9 @@ class ProgressTracker:
         self.from_start = from_start
         self.last_saved = 0.0
 
-    def set_video(self, video_id: str):
+    def set_video(self, video_id: str, from_start: bool = False):
         self.video_id = video_id
+        self.from_start = from_start
         self.last_saved = 0.0
 
     def remembered_mpv_tracks(self) -> dict:

@@ -7,6 +7,7 @@ from ...formats import duration_text, episode_code
 from ...components.hero import HeroLogo
 from ...integrations import models
 from ...languages import code_list
+from ..details.panel import EpisodesPanel
 from .advisory import AdvisoryOverlay, content_warnings
 from .bindings import (
     MESSAGE_ESCAPE,
@@ -36,6 +37,8 @@ STATUS_INTERVAL_MS = 1000
 class PlayerPage(Adw.NavigationPage):
     __gtype_name__ = "ChelseaPlayerPage"
 
+    split_view = Gtk.Template.Child()
+    episodes_panel = Gtk.Template.Child()
     window_handle = Gtk.Template.Child()
     video_overlay = Gtk.Template.Child()
     video_bin = Gtk.Template.Child()
@@ -62,6 +65,7 @@ class PlayerPage(Adw.NavigationPage):
     audio_tracks_menu_btn = Gtk.Template.Child()
     video_tracks_menu_btn = Gtk.Template.Child()
     chapters_menu_btn = Gtk.Template.Child()
+    episodes_btn = Gtk.Template.Child()
     options_menu_btn = Gtk.Template.Child()
     fullscreen_btn = Gtk.Template.Child()
     video_progress_adj = Gtk.Template.Child()
@@ -118,9 +122,16 @@ class PlayerPage(Adw.NavigationPage):
         self.popped_handler = 0
         self.syncing_volume = False
         self.syncing_progress = False
+        self.panel_initialized = False
         self.show_remaining = self.settings.get_boolean("show-remaining")
         self._last_time_label = "0:00"
         self.time_elapsed_label.set_margin_end(3 if self.show_remaining else 0)
+
+        close_panel = Gio.SimpleAction.new("close", None)
+        close_panel.connect("activate", lambda action, value: self.split_view.set_show_sidebar(False))
+        panel_actions = Gio.SimpleActionGroup()
+        panel_actions.add_action(close_panel)
+        self.insert_action_group("panel", panel_actions)
 
         hwdec = hwdec_option(self.settings.get_boolean("hardware-decoding"))
         options = {"hwdec": hwdec, "volume": self.settings.get_double("volume")}
@@ -184,6 +195,7 @@ class PlayerPage(Adw.NavigationPage):
             self.audio_tracks_menu_btn,
             self.video_tracks_menu_btn,
             self.chapters_menu_btn,
+            self.episodes_btn,
             self.options_menu_btn,
         )
         self.chrome = PlayerChromeController(
@@ -207,7 +219,10 @@ class PlayerPage(Adw.NavigationPage):
             self.volume_scale, self.volume_scale_adj, self.video_progress_scale,
             nonrepeat_keys,
             app_has_accel=lambda accel: bool(self.app.get_actions_for_accel(accel)),
-            has_visible_dialog=lambda: self.window is not None and self.window.get_visible_dialog() is not None,
+            has_visible_dialog=lambda: (
+                (self.window is not None and self.window.get_visible_dialog() is not None)
+                or self.split_view.get_show_sidebar()
+            ),
             get_focus=lambda: self.window.get_focus() if self.window is not None else None,
             is_hovering_ui=self.chrome.is_hovering_ui,
             is_paused=lambda: self.paused,
@@ -316,10 +331,11 @@ class PlayerPage(Adw.NavigationPage):
         self.title_widget.set_title(title)
         self.previous_btn.set_visible(self.playlist.has_episodes)
         self.next_btn.set_visible(self.playlist.has_episodes)
+        self.episodes_btn.set_visible(self.playlist.has_episodes)
         self.previous_btn.set_sensitive(self.playlist.can_previous)
         self.next_btn.set_sensitive(self.playlist.can_next)
 
-    async def start(self):
+    async def start(self, start_override: float | None = None):
         try:
             url = await self.session.resolve_url(on_status=self.chrome.set_status)
         except asyncio.CancelledError:
@@ -329,7 +345,7 @@ class PlayerPage(Adw.NavigationPage):
             return
         if self.closed:
             return
-        start = self.progress.resume_position()
+        start = start_override if start_override is not None else self.progress.resume_position()
         self.chrome.set_status(_("Loading"))
         self.window_fitted = False
         self.video_widget.play(url, start=start, headers=self.session.stream.headers)
@@ -397,34 +413,49 @@ class PlayerPage(Adw.NavigationPage):
             self.chrome.update_status()
         return GLib.SOURCE_CONTINUE
 
-    async def switch_episode(self, video: models.Video):
+    async def switch_episode(self, video: models.Video, stream: models.Stream | None = None,
+                             from_start: bool = False):
         if self.switching:
             return
         self.switching = True
+        same_video = video.id == self.video_id
+        previous_position = self.position if same_video and not from_start else 0.0
         self.save_progress()
         self.video_widget.stop()
         self.session.stop_stream()
         self.video = video
         self.video_id = video.id
         self.playlist.set_current(video)
-        self.progress.set_video(video.id)
+        self.progress.set_video(video.id, from_start=from_start)
         self.position = self.duration = 0.0
         self.skip_controller.reset()
         self.tracks_controller.cancel()
         self.update_titles()
         self.app.mpris.update()
         self.update_progress(0)
-        self.chrome.set_status(_("Looking for Streams"))
         try:
-            stream = await self.playlist.pick_stream(
-                self.integration, self.meta.type, video, self.session.stream)
             if stream is None:
-                self.chrome.set_error(_("No Streams Found"), _("No addon has a stream for this episode"))
-                return
+                self.chrome.set_status(_("Looking for Streams"))
+                stream = await self.playlist.pick_stream(
+                    self.integration, self.meta.type, video, self.session.stream)
+                if stream is None:
+                    self.chrome.set_error(_("No Streams Found"), _("No addon has a stream for this episode"))
+                    return
+            else:
+                self.chrome.set_status(_("Opening Stream"))
             self.session.reset_for_video(video.id, stream)
-            await self.start()
+            await self.start(start_override=previous_position if previous_position > 0 else None)
         finally:
             self.switching = False
+
+    def play_selected_stream(self, video: models.Video | None, stream: models.Stream,
+                             from_start: bool = False):
+        if video is None:
+            return
+        self.split_view.set_show_sidebar(False)
+        if self.task:
+            self.task.cancel()
+        self.task = asyncio.create_task(self.switch_episode(video, stream=stream, from_start=from_start))
 
     def play_episode(self, offset: int):
         target = self.playlist.episode_at(offset)
@@ -733,6 +764,24 @@ class PlayerPage(Adw.NavigationPage):
     @Gtk.Template.Callback()
     def on_fullscreen_clicked(self, button):
         self.toggle_fullscreen()
+
+    @Gtk.Template.Callback()
+    def on_sidebar_toggled(self, split_view, pspec):
+        if split_view.get_show_sidebar():
+            if not self.panel_initialized:
+                self.panel_initialized = True
+                self.episodes_panel.set_meta(
+                    self.meta, self.integration,
+                    on_play=self.play_selected_stream,
+                    current_video=self.video,
+                )
+            else:
+                self.episodes_panel.show_episodes(current_video=self.video)
+            self.episodes_panel.grab_focus()
+        else:
+            if self.panel_initialized:
+                self.episodes_panel.show_episodes(current_video=self.video)
+            self.grab_focus()
 
     @Gtk.Template.Callback()
     def on_toggle_elapsed_remaining(self, button):
