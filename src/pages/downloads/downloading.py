@@ -3,7 +3,6 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, Gtk
 
-from ... import player_launcher
 from .download_row import DownloadRow
 
 
@@ -43,7 +42,7 @@ class DownloadingPage(Adw.Bin):
         return ""
 
     def play(self, item):
-        player_launcher.play_local(Gio.Application.get_default(), item.path, item.title)
+        Gio.Application.get_default().play_local(item.path, item.title)
 
     @Gtk.Template.Callback()
     def on_activate(self, listview, position):

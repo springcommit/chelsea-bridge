@@ -17,7 +17,7 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from . import actions
+from . import actions, player_launcher
 from .core import profiles
 from .core.constants import APPLICATION_ID, DONATE_URL, NAME, RESOURCE_PATH, WEBSITE
 from .downloads import Downloads
@@ -205,6 +205,15 @@ class ChelseaApplication(Adw.Application):
         window = self.get_active_window() or self.window
         if window is not None:
             window.present()
+
+    def play_stream(self, meta, video, video_id: str, stream, from_start: bool = False) -> None:
+        player_launcher.play_stream(self, meta, video, video_id, stream, from_start=from_start)
+
+    def play_local(self, path: str, title: str) -> None:
+        player_launcher.play_local(self, path, title)
+
+    def open_link_dialog(self, link) -> None:
+        player_launcher.open_link_dialog(self, link)
 
     def do_shutdown(self) -> None:
         if self.refresh_source:

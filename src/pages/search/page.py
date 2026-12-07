@@ -2,7 +2,6 @@ import asyncio
 
 from gi.repository import Adw, Gio, Gtk
 
-from ... import player_launcher
 from ...components import Row, links
 from ...core.formats import catalog_title
 
@@ -59,7 +58,7 @@ class SearchPage(Adw.Bin):
             self.query = ""
             self.entry.set_text("")
             self.stack.set_visible_child_name("start")
-            player_launcher.open_link_dialog(Gio.Application.get_default(), link)
+            Gio.Application.get_default().open_link_dialog(link)
             return
 
         rows = []

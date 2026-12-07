@@ -4,7 +4,6 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from ... import player_launcher
 from ...core.formats import episode_label
 from ...integrations import models
 from ...core.media_paths import magnet_uri
@@ -128,7 +127,7 @@ class StreamsView(Adw.Bin):
         if self.on_play is not None:
             self.on_play(self.video, stream, from_start)
             return
-        player_launcher.play_stream(app, self.meta, self.video, self.video_id, stream, from_start=from_start)
+        app.play_stream(self.meta, self.video, self.video_id, stream, from_start=from_start)
 
     @Gtk.Template.Callback()
     def on_setup(self, factory, list_item):
