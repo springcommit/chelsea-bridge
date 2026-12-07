@@ -2,7 +2,7 @@ from typing import Protocol
 
 from gi.repository import Gio, GLib
 
-from .constants import APPLICATION_ID, NAME
+from .core.constants import APPLICATION_ID, NAME
 
 PLAYER_INTERFACE = "org.mpris.MediaPlayer2.Player"
 OBJECT_PATH = "/org/mpris/MediaPlayer2"

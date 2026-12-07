@@ -2,7 +2,7 @@ import ctypes
 import subprocess
 import sys
 
-from .constants import APPLICATION_ID
+from .core.constants import APPLICATION_ID
 
 SERVICE = APPLICATION_ID
 

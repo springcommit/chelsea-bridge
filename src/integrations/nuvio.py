@@ -6,7 +6,7 @@ from pathlib import Path
 
 from gi.repository import GLib, GObject
 
-from ..media_paths import is_video, magnet_uri
+from ..core.media_paths import is_video, magnet_uri
 
 API_VERSION = 3
 LIBRARY_NAMES = ("libnuvio_engine.so.0", "libnuvio_engine.so", "libnuvio_engine.dylib", "nuvio_engine.dll")

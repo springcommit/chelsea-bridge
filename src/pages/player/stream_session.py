@@ -1,7 +1,7 @@
 from enum import Enum, auto
 from gettext import gettext as _
 
-from ...formats import rate_text
+from ...core.formats import rate_text
 from ...integrations import EngineError
 
 END_MARGIN_S = 10

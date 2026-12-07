@@ -2,7 +2,7 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GObject, Gtk
 
-from ... import profiles
+from ...core import profiles
 from ...components.avatars import load_avatar
 
 TILE_AVATAR_SIZE = 112

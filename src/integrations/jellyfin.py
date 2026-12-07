@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 from gi.repository import Gio, GLib, GObject
 
-from ..media_paths import LIBRARIES, clean_title
+from ..core.media_paths import LIBRARIES, clean_title
 from . import models
 from .integration import Integration
 from .jellyfin_server import JellyfinServer

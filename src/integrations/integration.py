@@ -2,7 +2,7 @@ import asyncio
 
 from gi.repository import Gio, GObject
 
-from ..async_utils import shared_task
+from ..core.async_utils import shared_task
 from . import models
 
 

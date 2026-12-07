@@ -6,7 +6,7 @@ import gi
 gi.require_foreign("cairo")
 from gi.repository import Adw, Gio, GObject, Graphene, Gtk
 
-from ...formats import episode_code
+from ...core.formats import episode_code
 from ...integrations import models
 
 COUNTDOWN_MS = 10_000

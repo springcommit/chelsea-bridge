@@ -3,10 +3,10 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
-from ...formats import duration_text, episode_code
+from ...core.formats import duration_text, episode_code
 from ...components.hero import HeroLogo
 from ...integrations import models
-from ...languages import code_list
+from ...core.languages import code_list
 from ..details.panel import EpisodesPanel
 from .advisory import AdvisoryOverlay, content_warnings
 from .bindings import (

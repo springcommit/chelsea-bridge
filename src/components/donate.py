@@ -2,7 +2,7 @@ import time
 
 from gi.repository import Adw, Gio, Gtk
 
-from ..constants import DONATE_URL
+from ..core.constants import DONATE_URL
 
 REMINDER_INTERVAL = 30 * 24 * 60 * 60
 

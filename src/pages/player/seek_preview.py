@@ -1,6 +1,6 @@
 from gi.repository import GLib, Gtk
 
-from ...formats import duration_text
+from ...core.formats import duration_text
 from .thumbnail import ThumbPreview
 from .video import hwdec_option
 

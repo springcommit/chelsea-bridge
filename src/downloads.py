@@ -8,9 +8,9 @@ from pathlib import Path
 import httpx
 from gi.repository import Gio, GLib, GObject
 
-from .constants import HEADERS
+from .core.constants import HEADERS
 from .integrations import models
-from .media_paths import default_folder, media_path, unique_path
+from .core.media_paths import default_folder, media_path, unique_path
 
 CHUNK_SIZE = 256 * 1024
 UPDATE_INTERVAL_S = 0.5

@@ -14,7 +14,7 @@ from pathlib import Path
 import httpx
 from gi.repository import GLib, GObject
 
-from ..media_paths import LIBRARIES, library_folders
+from ..core.media_paths import LIBRARIES, library_folders
 
 JELLYFIN = os.environ.get("CHELSEA_JELLYFIN", "/app/lib/jellyfin/jellyfin")
 FFMPEG = os.environ.get("CHELSEA_FFMPEG", "/app/bin/ffmpeg")

@@ -26,23 +26,17 @@ configure_file(
 chelsea_sources = [
   '__init__.py',
   'actions.py',
-  'async_utils.py',
-  'constants.py',
   'downloads.py',
-  'formats.py',
-  'languages.py',
   'main.py',
-  'media_paths.py',
-  'gpu.py',
   'mpris.py',
   'passwords.py',
   'playback_memory.py',
   'player_launcher.py',
-  'profiles.py',
 ]
 
 install_data(chelsea_sources, install_dir: moduledir)
 
+subdir('core')
 subdir('integrations')
 subdir('components')
 subdir('pages')

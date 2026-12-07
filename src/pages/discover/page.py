@@ -5,7 +5,7 @@ from gi.repository import Adw, Gio, Gtk
 
 from ...components import Grid
 from ...components.dropdowns import make_shrinkable
-from ...formats import type_title
+from ...core.formats import type_title
 from ...integrations import models
 
 ALL_GENRES = _("All Genres")

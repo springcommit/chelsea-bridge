@@ -17,12 +17,13 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from . import actions, profiles
-from .constants import APPLICATION_ID, DONATE_URL, NAME, RESOURCE_PATH, WEBSITE
+from . import actions
+from .core import profiles
+from .core.constants import APPLICATION_ID, DONATE_URL, NAME, RESOURCE_PATH, WEBSITE
 from .downloads import Downloads
-from .gpu import prefer_nvidia_gpu
+from .core.gpu import prefer_nvidia_gpu
 from .integrations import Images, Jellyfin, LoginFailed, MediaHub, Nuvio, Stremio
-from .media_paths import has_videos
+from .core.media_paths import has_videos
 from .mpris import MPRIS
 from .passwords import Secrets
 from .playback_memory import PlaybackMemory

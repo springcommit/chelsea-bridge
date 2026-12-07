@@ -5,9 +5,9 @@ from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from ... import player_launcher
-from ...formats import episode_label
+from ...core.formats import episode_label
 from ...integrations import models
-from ...media_paths import magnet_uri
+from ...core.media_paths import magnet_uri
 from .stream_card import StreamCard
 
 STREAMS_PER_FRAME = 20

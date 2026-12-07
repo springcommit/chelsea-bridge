@@ -4,7 +4,7 @@ from gi.repository import Adw, Gio, Gtk
 
 from ... import player_launcher
 from ...components import Row, links
-from ...formats import catalog_title
+from ...core.formats import catalog_title
 
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/search/page.ui')

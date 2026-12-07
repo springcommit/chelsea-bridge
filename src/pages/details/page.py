@@ -6,7 +6,7 @@ from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from ... import player_launcher
 from ...components import Hero, Row
-from ...formats import episode_code
+from ...core.formats import episode_code
 from ...integrations import models
 from .fix_match_dialog import FixMatchDialog
 from .panel import EpisodesPanel

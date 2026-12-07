@@ -3,7 +3,7 @@ from gettext import gettext as _
 
 from gi.repository import Gio, GLib, Gtk
 
-from ...formats import duration_text
+from ...core.formats import duration_text
 
 MAX_ADDON_SUBTITLES = 60
 

@@ -9,7 +9,7 @@ from urllib.parse import quote
 import httpx
 from gi.repository import GLib
 
-from ..constants import HEADERS
+from ..core.constants import HEADERS
 from . import models
 from .endpoints import (
     ADDON_CATALOG_URL,

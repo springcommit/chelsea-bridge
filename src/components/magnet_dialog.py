@@ -3,7 +3,7 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GObject, Gtk
 
-from ..media_paths import is_video, magnet_uri
+from ..core.media_paths import is_video, magnet_uri
 from .file_grid import file_icon
 
 

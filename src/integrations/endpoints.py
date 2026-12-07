@@ -1,6 +1,6 @@
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from ..constants import HEADERS, USER_AGENT
+from ..core.constants import HEADERS, USER_AGENT
 
 API_URL = "https://api.strem.io/api/"
 ADDON_CATALOG_URL = "https://api.strem.io/addonscollection.json"

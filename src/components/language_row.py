@@ -2,7 +2,7 @@ from gettext import gettext as _
 
 from gi.repository import Gtk
 
-from ..languages import LANGUAGES, language_index
+from ..core.languages import LANGUAGES, language_index
 
 
 def setup_language_row(row, settings, key: str):
