@@ -114,6 +114,9 @@ class PlayerPage(Adw.NavigationPage):
         self.advisory_done = False
         self.advisory_task = None
         self.task = None
+        self.prefetch_video_id = ""
+        self.prefetch_stream = None
+        self.prefetch_task = None
         self.status_source = 0
         self.save_source = 0
         self.volume_save_source = 0
@@ -181,6 +184,7 @@ class PlayerPage(Adw.NavigationPage):
         self.skip_controller = SkipCoordinator(
             self.settings, self.skip_button, self.skip_content, self.up_next,
             on_seek=self.video_widget.seek_absolute,
+            on_up_next=self.prefetch_next_episode,
         )
         self.seek_preview = SeekPreviewController(
             self, self.video_overlay, self.video_progress_scale,
@@ -310,6 +314,7 @@ class PlayerPage(Adw.NavigationPage):
         if self.advisory_task:
             self.advisory_task.cancel()
             self.advisory_task = None
+        self.cancel_prefetch()
         if self.task:
             self.task.cancel()
             self.task = None
@@ -416,11 +421,55 @@ class PlayerPage(Adw.NavigationPage):
             self.chrome.update_status()
         return GLib.SOURCE_CONTINUE
 
+    def cancel_prefetch(self):
+        if self.prefetch_task is not None:
+            self.prefetch_task.cancel()
+            self.prefetch_task = None
+        self.prefetch_video_id = ""
+        self.prefetch_stream = None
+
+    def prefetch_next_episode(self, video: models.Video):
+        if self.closed or video is None or video.id == self.video_id:
+            return
+        if self.prefetch_video_id == video.id and (
+            self.prefetch_stream is not None or self.prefetch_task is not None
+        ):
+            return
+        self.cancel_prefetch()
+        self.prefetch_video_id = video.id
+        self.prefetch_task = asyncio.create_task(self._prefetch_stream(video))
+
+    async def _prefetch_stream(self, video: models.Video):
+        try:
+            stream = await self.playlist.pick_stream(
+                self.integration, self.meta.type, video, self.session.stream)
+            if not self.closed and self.prefetch_video_id == video.id:
+                self.prefetch_stream = stream
+            return stream
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            print(f"player: prefetch for {video.id} failed: {error}")
+            return None
+        finally:
+            if self.prefetch_task is asyncio.current_task():
+                self.prefetch_task = None
+
     async def switch_episode(self, video: models.Video, stream: models.Stream | None = None,
                              from_start: bool = False):
         if self.switching:
             return
         self.switching = True
+        prefetched_stream = None
+        prefetched_task = None
+        if stream is None and self.prefetch_video_id == video.id:
+            prefetched_stream = self.prefetch_stream
+            prefetched_task = self.prefetch_task
+            self.prefetch_video_id = ""
+            self.prefetch_stream = None
+            self.prefetch_task = None
+        else:
+            self.cancel_prefetch()
         same_video = video.id == self.video_id
         previous_position = self.position if same_video and not from_start else 0.0
         self.save_progress()
@@ -438,9 +487,16 @@ class PlayerPage(Adw.NavigationPage):
         self.update_progress(0)
         try:
             if stream is None:
-                self.chrome.set_status(_("Looking for Streams"))
-                stream = await self.playlist.pick_stream(
-                    self.integration, self.meta.type, video, self.session.stream)
+                if prefetched_stream is not None:
+                    stream = prefetched_stream
+                    self.chrome.set_status(_("Opening Stream"))
+                elif prefetched_task is not None:
+                    self.chrome.set_status(_("Looking for Streams"))
+                    stream = await prefetched_task
+                else:
+                    self.chrome.set_status(_("Looking for Streams"))
+                    stream = await self.playlist.pick_stream(
+                        self.integration, self.meta.type, video, self.session.stream)
                 if stream is None:
                     self.chrome.set_error(_("No Streams Found"), _("No addon has a stream for this episode"))
                     return
@@ -449,6 +505,8 @@ class PlayerPage(Adw.NavigationPage):
             self.session.reset_for_video(video.id, stream)
             await self.start(start_override=previous_position if previous_position > 0 else None)
         finally:
+            if prefetched_task is not None and not prefetched_task.done():
+                prefetched_task.cancel()
             self.switching = False
 
     def play_selected_stream(self, video: models.Video | None, stream: models.Stream,
