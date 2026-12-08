@@ -235,10 +235,13 @@ class Jellyfin(Integration):
     async def refresh(self):
         if not self.token:
             return
-        found = await self.get("/Items", userId=self.user_id, Recursive="true",
-                               IncludeItemTypes="Movie,Series", Fields=ITEM_FIELDS)
-        resumed = await self.get("/UserItems/Resume", userId=self.user_id, MediaTypes="Video",
-                                 Fields="Path")
+        found, resumed, upcoming = await asyncio.gather(
+            self.get("/Items", userId=self.user_id, Recursive="true",
+                     IncludeItemTypes="Movie,Series", Fields=ITEM_FIELDS),
+            self.get("/UserItems/Resume", userId=self.user_id, MediaTypes="Video",
+                     Fields="Path"),
+            self.get("/Shows/NextUp", userId=self.user_id, Fields="Path"),
+        )
         items = {}
         for item in found.get("Items", []):
             meta = self.makeMeta(item)
@@ -255,7 +258,6 @@ class Jellyfin(Integration):
                 last_watched=user_data.get("LastPlayedDate") or "",
             )
         self.next_up = []
-        upcoming = await self.get("/Shows/NextUp", userId=self.user_id, Fields="Path")
         for episode in upcoming.get("Items", []):
             series = items.get(chelsea_id(episode.get("SeriesId") or ""))
             if series is None or series.time_offset > 0:
@@ -367,6 +369,18 @@ class Jellyfin(Integration):
     async def filterOptions(self) -> dict:
         if not self.token:
             return {}
+        try:
+            filters = await self.get("/Items/Filters", userId=self.user_id,
+                                     Recursive="true", IncludeItemTypes="Movie,Series")
+            if isinstance(filters, dict):
+                return {
+                    "Genres": list(filters.get("Genres") or []),
+                    "Tags": list(filters.get("Tags") or []),
+                    "OfficialRatings": list(filters.get("OfficialRatings") or []),
+                    "Years": list(filters.get("Years") or []),
+                }
+        except Exception as error:
+            print(f"jellyfin: /Items/Filters failed, falling back: {error}")
         found = await self.get("/Items", userId=self.user_id, Recursive="true", IncludeItemTypes="Movie,Series",
                                Fields="Genres,Tags")
         options = {"Genres": set(), "Tags": set(), "OfficialRatings": set(), "Years": set()}

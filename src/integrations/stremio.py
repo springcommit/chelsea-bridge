@@ -40,6 +40,7 @@ from .integration import Integration, IntegrationError, LoginFailed
 API_TIMEOUT = 20
 ADDON_TIMEOUT = 15
 STREAM_TIMEOUT = 25
+META_HEDGE_DELAY = 1.5
 FETCH_CONNECTIONS = 16
 WATCHED_THRESHOLD = 0.9
 
@@ -151,14 +152,28 @@ class Stremio(Integration):
             self.auth_key = await self.secrets.load(email)
             if not self.auth_key:
                 raise LoginFailed(_("Sign in again to use this profile"))
+            self.signed_in = True
+            user_task = asyncio.create_task(self.getUser())
+            refresh_task = asyncio.create_task(self.refresh())
             try:
-                await self.getUser()
-            except LoginFailed:
+                try:
+                    await user_task
+                except LoginFailed:
+                    refresh_task.cancel()
+                    await asyncio.gather(refresh_task, return_exceptions=True)
+                    raise
+                except Exception as error:
+                    print(f"stremio: could not check the login, staying signed in: {error}")
+                    self.signed_in = True
+                await refresh_task
+            except BaseException:
+                for task in (user_task, refresh_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(user_task, refresh_task, return_exceptions=True)
                 raise
-            except Exception as error:
-                print(f"stremio: could not check the login, staying signed in: {error}")
-                self.signed_in = True
-        await self.refresh()
+        else:
+            await self.refresh()
         self.ready = True
 
     async def refresh(self):
@@ -511,17 +526,56 @@ class Stremio(Integration):
 
     async def fetchMeta(self, meta_type: str, meta_id: str) -> models.Meta:
         model = self.modelFor('Meta', (meta_type, meta_id))
+        addons = self.supporting("meta", meta_type, meta_id)
+        if not addons:
+            if model.name:
+                model.initialized = True
+                return model
+            raise IntegrationError(_("No addon could load this title"))
+
         errors = []
-        for addon in self.supporting("meta", meta_type, meta_id):
+
+        async def fetch_from(addon):
             url = f"{addonBase(addon.transport_url)}/meta/{meta_type}/{quote(meta_id, safe='')}.json"
             try:
                 result = await self.fetchJson(url)
+            except asyncio.CancelledError:
+                raise
             except Exception as error:
                 errors.append(f"{addon.name}: {error}")
-                continue
-            item = result.get("meta")
-            if not item:
-                continue
+                return None
+            return result.get("meta") or None
+
+        primary = asyncio.create_task(fetch_from(addons[0]))
+        pending = {primary}
+        item = None
+        try:
+            done, pending = await asyncio.wait(
+                pending,
+                timeout=META_HEDGE_DELAY if len(addons) > 1 else None,
+            )
+            if primary in done:
+                item = primary.result()
+            if item is None and len(addons) > 1:
+                for addon in addons[1:]:
+                    pending.add(asyncio.create_task(fetch_from(addon)))
+                while pending and item is None:
+                    done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                    ordered = ([primary] if primary in done else []) + [
+                        task for task in done if task is not primary
+                    ]
+                    for task in ordered:
+                        candidate = task.result()
+                        if candidate is not None:
+                            item = candidate
+                            break
+        finally:
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+
+        if item is not None:
             item.setdefault("id", meta_id)
             item.setdefault("type", meta_type)
             self.fillMeta(model, item)
