@@ -40,10 +40,23 @@ class DiscoverPage(Adw.Bin):
         self.updating = False
         self.load_task = None
         self.exhausted = False
+        self._dirty = True
 
-        self.stremio.connect("notify::addons-revision", lambda *args: self.refresh_types())
-        self.stremio.connect("notify::ready", lambda *args: self.refresh_types())
-        self.refresh_types()
+        self.stremio.connect("notify::addons-revision", lambda *args: self.on_source_changed())
+        self.stremio.connect("notify::ready", lambda *args: self.on_source_changed())
+        self.connect("map", self.on_map)
+
+    def on_source_changed(self):
+        if self.get_mapped():
+            self._dirty = False
+            self.refresh_types()
+        else:
+            self._dirty = True
+
+    def on_map(self, widget):
+        if self._dirty:
+            self._dirty = False
+            self.refresh_types()
 
     @property
     def catalog(self) -> models.Catalog | None:
@@ -66,7 +79,7 @@ class DiscoverPage(Adw.Bin):
             return self.types[index]
         return None
 
-    def refresh_types(self):
+    def refresh_types(self, reload: bool = True):
         if not self.stremio.ready:
             return
         types = self.stremio.catalogTypes()
@@ -77,9 +90,9 @@ class DiscoverPage(Adw.Bin):
             self.type_dropdown.set_model(string_list([type_title(item) for item in types]))
             self.type_dropdown.set_selected(types.index(chosen) if chosen in types else 0)
             self.updating = False
-        self.refresh_catalogs()
+        self.refresh_catalogs(reload=reload)
 
-    def refresh_catalogs(self):
+    def refresh_catalogs(self, reload: bool = True):
         previous = self.catalog
         catalogs = self.stremio.browseCatalogs()
         catalogs = [catalog for catalog in catalogs if catalog.type == self.meta_type]
@@ -96,9 +109,9 @@ class DiscoverPage(Adw.Bin):
             self.catalogs = catalogs
         current = self.catalog
         same_catalog = previous is not None and current is not None and previous.key == current.key
-        self.refresh_genres(reload=not same_catalog)
+        self.refresh_genres(reload=not same_catalog, allow_reload=reload)
 
-    def refresh_genres(self, reload: bool = True):
+    def refresh_genres(self, reload: bool = True, allow_reload: bool = True):
         chosen = self.genre
         catalog = self.catalog
         genres = list(catalog.genres or []) if catalog else []
@@ -110,21 +123,28 @@ class DiscoverPage(Adw.Bin):
             self.genre_dropdown.set_selected(genres.index(chosen) if chosen in genres else 0)
             self.genre_dropdown.set_visible(len(genres) > 1)
             self.updating = False
-        if reload or self.genre != chosen:
+        if allow_reload and (reload or self.genre != chosen):
             self.reload()
 
     def select_catalog(self, key: str):
+        if self._dirty:
+            self._dirty = False
+            self.refresh_types(reload=False)
         for catalog in self.stremio.browseCatalogs():
             if catalog.key != key:
                 continue
-            if catalog.type in self.types:
+            if catalog.type in self.types and self.meta_type != catalog.type:
                 self.updating = True
                 self.type_dropdown.set_selected(self.types.index(catalog.type))
                 self.updating = False
-                self.refresh_catalogs()
+                self.refresh_catalogs(reload=False)
             for index, item in enumerate(self.catalogs):
                 if item.key == key:
-                    self.catalog_dropdown.set_selected(index)
+                    if self.catalog_dropdown.get_selected() != index:
+                        self.catalog_dropdown.set_selected(index)
+                    else:
+                        self.refresh_genres(reload=True)
+                    return
             return
 
     def reload(self):

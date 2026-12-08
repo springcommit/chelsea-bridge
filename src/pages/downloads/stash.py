@@ -25,9 +25,27 @@ class StashPage(Adw.Bin):
         self.grid.bind_model(self.store)
         self.task = None
         self.exhausted = False
+        self._dirty = True
+        self._loaded = False
         self.jellyfin.connect("notify::serverStarting", lambda *args: self.update_state())
-        self.jellyfin.connect("notify::library-revision", lambda *args: self.refresh())
-        self.reload()
+        self.jellyfin.connect("notify::library-revision", lambda *args: self.on_library_changed())
+        self.connect("map", self.on_map)
+
+    def on_library_changed(self):
+        if self.get_mapped():
+            self._dirty = False
+            self.refresh()
+        else:
+            self._dirty = True
+
+    def on_map(self, widget):
+        if not self._loaded:
+            self._loaded = True
+            self._dirty = False
+            self.reload()
+        elif self._dirty:
+            self._dirty = False
+            self.refresh()
 
     def searching(self) -> bool:
         return bool(self.search_entry.get_text().strip()) or self.filters != DEFAULT_FILTERS
