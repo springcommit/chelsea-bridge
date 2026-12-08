@@ -1,6 +1,6 @@
 from gettext import gettext as _
 
-from gi.repository import Gio, GObject, Gtk
+from gi.repository import GObject, Gtk
 
 from ..core.formats import release_date
 from ..integrations import models
@@ -9,42 +9,22 @@ THUMBNAIL_HEIGHT = 90
 
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/components/episode_row.ui')
-class EpisodeRow(Gtk.ListBoxRow):
+class EpisodeRow(Gtk.Box):
     __gtype_name__ = "ChelseaEpisodeRow"
 
     video = GObject.Property(type=models.Video)
 
-    def __init__(self, video: models.Video, **kwargs):
-        super().__init__(video=video, **kwargs)
-        self.images = Gio.Application.get_default().images
+    def __init__(self, video: models.Video | None = None, **kwargs):
+        if video is not None:
+            kwargs["video"] = video
+        super().__init__(**kwargs)
         self.task = None
-        self.loaded = False
-
-    def do_map(self):
-        Gtk.ListBoxRow.do_map(self)
-        if not self.loaded:
-            self.task = self.images.startThumbnail(self.video, "thumbnail", "paintable")
-            self.loaded = True
-
-    def stop_thumbnail(self):
-        if self.loaded:
-            self.images.stopThumbnail(self.video, self.task)
-            self.task = None
-            self.loaded = False
-
-    def do_unmap(self):
-        self.stop_thumbnail()
-        Gtk.ListBoxRow.do_unmap(self)
-
-    def do_unrealize(self):
-        self.stop_thumbnail()
-        Gtk.ListBoxRow.do_unrealize(self)
 
     @Gtk.Template.Callback()
     def title_text(self, obj, episode, title):
         if episode:
             return f"{episode}. {title or _('Episode {}').format(episode)}"
-        return title
+        return title or ""
 
     @Gtk.Template.Callback()
     def overview_text(self, obj, overview):
@@ -52,7 +32,7 @@ class EpisodeRow(Gtk.ListBoxRow):
 
     @Gtk.Template.Callback()
     def date_text(self, obj, released):
-        return release_date(released)
+        return release_date(released or "")
 
     @Gtk.Template.Callback()
     def has_text(self, obj, text):
@@ -68,7 +48,7 @@ class EpisodeRow(Gtk.ListBoxRow):
 
     @Gtk.Template.Callback()
     def has_progress(self, obj, progress):
-        return progress > 0.0
+        return bool(progress and progress > 0.0)
 
     @Gtk.Template.Callback()
     def thumbnail_width(self, obj, paintable):
