@@ -37,7 +37,11 @@ class HomePage(Adw.Bin):
         self.featured_key = None
         self.waiting_rows = []
         self.limiter = asyncio.Semaphore(MAX_CONCURRENT)
-        GLib.timeout_add_seconds(CAROUSEL_INTERVAL_S, self.advance_carousel)
+        self.carousel_source = 0
+        self.carousel.connect("page-changed", self.on_carousel_page_changed)
+        self.connect("map", self.on_map)
+        self.connect("unmap", self.on_unmap)
+        self.connect("unrealize", self.on_unmap)
 
         for source in self.media.sources:
             source.connect("notify::ready", lambda *args: self.reload())
@@ -63,12 +67,36 @@ class HomePage(Adw.Bin):
         else:
             self.stack.set_visible_child_name("empty")
 
+    def on_map(self, *args):
+        if not self.carousel_source:
+            self.carousel_source = GLib.timeout_add_seconds(CAROUSEL_INTERVAL_S, self.advance_carousel)
+
+    def on_unmap(self, *args):
+        if self.carousel_source:
+            GLib.source_remove(self.carousel_source)
+            self.carousel_source = 0
+
     def advance_carousel(self):
         pages = self.carousel.get_n_pages()
         if pages > 1 and self.get_mapped():
             index = (round(self.carousel.get_position()) + 1) % pages
             self.carousel.scroll_to(self.carousel.get_nth_page(index), True)
         return GLib.SOURCE_CONTINUE
+
+    def _sync_carousel_images(self, index: int):
+        pages = self.carousel.get_n_pages()
+        if pages <= 0:
+            return
+        active = {index % pages, (index + 1) % pages}
+        for pos in range(pages):
+            slide = self.carousel.get_nth_page(pos)
+            if pos in active:
+                slide.load_images()
+            else:
+                slide.cancel()
+
+    def on_carousel_page_changed(self, carousel, index):
+        self._sync_carousel_images(index)
 
     def sync_carousel(self, metas: list):
         while self.carousel.get_n_pages():
@@ -77,10 +105,11 @@ class HomePage(Adw.Bin):
             self.carousel.remove(page)
         for meta in [meta for meta in metas if meta.description][:CAROUSEL_SIZE]:
             self.carousel.append(self.make_hero(meta))
+        self._sync_carousel_images(0)
         self.carousel_revealer.set_reveal_child(self.carousel.get_n_pages() > 0)
 
     def make_hero(self, meta):
-        hero = Hero(model=meta, min_height=CAROUSEL_HEIGHT, description_lines=2, compact=True)
+        hero = Hero(model=meta, min_height=CAROUSEL_HEIGHT, description_lines=2, compact=True, auto_load=False)
         hero.connect("play", lambda hero: Gio.Application.get_default().activate_action(
             "play_meta", GLib.Variant("(ss)", (meta.type, meta.id))))
         hero.connect("activated", lambda hero: open_meta(meta))
