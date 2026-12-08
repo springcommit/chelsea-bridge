@@ -1,11 +1,11 @@
 from gi.repository import Adw, Gtk
 
 from .aspect_lock import AspectLock
-from ..pages.profiles import ProfilesPage
+from .pages.profiles import ProfilesPage
 from .main_view import ChelseaMainView
 
 
-@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/components/window.ui')
+@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/window.ui')
 class ChelseaWindow(Adw.ApplicationWindow):
     __gtype_name__ = 'ChelseaWindow'
 

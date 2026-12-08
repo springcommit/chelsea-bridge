@@ -1,14 +1,14 @@
 from gi.repository import Adw, Gio, GObject, Gtk
 
-from ..pages.addons import AddonsPage
-from ..pages.discover import DiscoverPage
-from ..pages.downloads import DownloadsPage
-from ..pages.home import HomePage
-from ..pages.library import LibraryPage
-from ..pages.search import SearchPage
+from .pages.addons import AddonsPage
+from .pages.discover import DiscoverPage
+from .pages.downloads import DownloadsPage
+from .pages.home import HomePage
+from .pages.library import LibraryPage
+from .pages.search import SearchPage
 
 
-@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/components/main_view.ui')
+@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/main_view.ui')
 class ChelseaMainView(Adw.BreakpointBin):
     __gtype_name__ = 'ChelseaMainView'
 

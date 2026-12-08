@@ -186,7 +186,7 @@ class ChelseaApplication(Adw.Application):
         self.activate_action('open_link', GLib.Variant('s', link))
 
     def open_window(self):
-        from .components.window import ChelseaWindow
+        from .window import ChelseaWindow
         if self.window is None:
             self.window = ChelseaWindow(application=self)
             self.window.connect('close-request', self.on_window_closed)

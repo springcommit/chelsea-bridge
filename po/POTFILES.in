@@ -17,14 +17,10 @@ src/components/link_dialog.py
 src/components/magnet_dialog.blp
 src/components/magnet_dialog.py
 src/components/links.py
-src/components/main_view.blp
-src/components/main_view.py
 src/components/row.blp
 src/components/row.py
 src/components/shortcuts.blp
 src/components/sidebar_button.py
-src/components/window.blp
-src/components/window.py
 src/core/formats.py
 src/core/languages.py
 src/core/profiles.py
@@ -36,6 +32,8 @@ src/integrations/models.py
 src/integrations/nuvio.py
 src/integrations/stremio.py
 src/main.py
+src/main_view.blp
+src/main_view.py
 src/mpris.py
 src/pages/addons/addon_row.blp
 src/pages/addons/addon_row.py
@@ -89,3 +87,5 @@ src/pages/search/page.py
 src/pages/setup/dialog.blp
 src/pages/setup/dialog.py
 src/passwords.py
+src/window.blp
+src/window.py

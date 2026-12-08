@@ -26,12 +26,15 @@ configure_file(
 chelsea_sources = [
   '__init__.py',
   'actions.py',
+  'aspect_lock.py',
   'downloads.py',
   'main.py',
+  'main_view.py',
   'mpris.py',
   'passwords.py',
   'playback_memory.py',
   'player_launcher.py',
+  'window.py',
 ]
 
 install_data(chelsea_sources, install_dir: moduledir)
@@ -49,10 +52,10 @@ blueprint_files = [
   'components/file_grid.blp',
   'components/link_dialog.blp',
   'components/magnet_dialog.blp',
-  'components/main_view.blp',
   'components/row.blp',
   'components/shortcuts.blp',
-  'components/window.blp',
+  'main_view.blp',
+  'window.blp',
   'pages/addons/addon_row.blp',
   'pages/addons/page.blp',
   'pages/details/episode_row.blp',

@@ -40,10 +40,10 @@
     <file>components/file_grid.ui</file>
     <file>components/link_dialog.ui</file>
     <file>components/magnet_dialog.ui</file>
-    <file>components/main_view.ui</file>
     <file>components/row.ui</file>
     <file>components/shortcuts.ui</file>
-    <file>components/window.ui</file>
+    <file>main_view.ui</file>
+    <file>window.ui</file>
     <file>pages/addons/addon_row.ui</file>
     <file>pages/addons/page.ui</file>
     <file>pages/details/episode_row.ui</file>

@@ -1,6 +1,5 @@
 component_sources = [
   '__init__.py',
-  'aspect_lock.py',
   'avatars.py',
   'card.py',
   'cards.py',
@@ -16,12 +15,10 @@ component_sources = [
   'link_opener.py',
   'links.py',
   'magnet_dialog.py',
-  'main_view.py',
   'path_bar.py',
   'row.py',
   'shortcuts.py',
   'sidebar_button.py',
-  'window.py',
 ]
 
 install_data(component_sources, install_dir: moduledir / 'components')
