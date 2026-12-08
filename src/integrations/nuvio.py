@@ -2,6 +2,7 @@ import asyncio
 import ctypes
 import ctypes.util
 import os
+import time
 from pathlib import Path
 
 from gi.repository import GLib, GObject
@@ -13,6 +14,8 @@ LIBRARY_NAMES = ("libnuvio_engine.so.0", "libnuvio_engine.so", "libnuvio_engine.
 LIBRARY_ENV = "NUVIO_ENGINE_LIBRARY"
 
 POLL_INTERVAL_MS = 100
+IDLE_POLL_INTERVAL_MS = 1000
+STATS_INTERVAL_S = 1.0
 METADATA_TIMEOUT = 90
 STREAM_TIMEOUT = 60
 MEMORY_CACHE_BYTES = 256 * 1024 * 1024
@@ -256,6 +259,8 @@ class Nuvio(GObject.Object):
         self.lib = None
         self.engine = ctypes.c_void_p()
         self.poll_source = 0
+        self.poll_interval = 0
+        self._last_stats_at = 0.0
         self.requests = {}
         self.metadata = {}
         self.torrents = {}
@@ -289,7 +294,9 @@ class Nuvio(GObject.Object):
             self.error = str(error)
             print(error)
             return False
-        self.poll_source = GLib.timeout_add(POLL_INTERVAL_MS, self.poll)
+        self._last_stats_at = 0.0
+        self.poll_interval = 0
+        self._set_poll_interval(IDLE_POLL_INTERVAL_MS)
         self.available = True
         return True
 
@@ -297,6 +304,10 @@ class Nuvio(GObject.Object):
         if self.poll_source:
             GLib.source_remove(self.poll_source)
             self.poll_source = 0
+        self.poll_interval = 0
+        self._last_stats_at = 0.0
+        self.poll_interval = 0
+        self._last_stats_at = 0.0
         if self.engine:
             self.lib.nuvio_engine_destroy(self.engine)
             self.engine = ctypes.c_void_p()
@@ -335,8 +346,21 @@ class Nuvio(GObject.Object):
             self.metadata[torrent_id] = future
         return future
 
+    def _set_poll_interval(self, interval_ms: int):
+        if not self.engine or interval_ms == self.poll_interval:
+            return
+        if self.poll_source:
+            GLib.source_remove(self.poll_source)
+        self.poll_interval = interval_ms
+        self.poll_source = GLib.timeout_add(interval_ms, self.poll)
+
+    def _is_active(self) -> bool:
+        return bool(self.requests or self.streams or any(not future.done() for future in self.metadata.values()))
+
     def poll(self) -> bool:
         if not self.engine:
+            self.poll_source = 0
+            self.poll_interval = 0
             return GLib.SOURCE_REMOVE
         while True:
             event = Event()
@@ -348,7 +372,18 @@ class Nuvio(GObject.Object):
                 print("nuvio poll failed:", text(self.lib.nuvio_engine_status_message(status)))
                 break
             self.dispatch(event)
-        self.refreshStats()
+        active = self._is_active()
+        now = time.monotonic()
+        if (active and now - self._last_stats_at >= STATS_INTERVAL_S) or (
+            not active and (self.download_rate or self.upload_rate or self.peers)
+        ):
+            self._last_stats_at = now
+            self.refreshStats()
+        target = POLL_INTERVAL_MS if active else IDLE_POLL_INTERVAL_MS
+        if target != self.poll_interval:
+            self.poll_interval = target
+            self.poll_source = GLib.timeout_add(target, self.poll)
+            return GLib.SOURCE_REMOVE
         return GLib.SOURCE_CONTINUE
 
     def dispatch(self, event: Event):
@@ -424,6 +459,7 @@ class Nuvio(GObject.Object):
         request.source_type = SOURCE_MAGNET
         request_id = ctypes.c_uint64()
         self.check(self.lib.nuvio_engine_add_torrent(self.engine, ctypes.byref(request), ctypes.byref(request_id)))
+        self._set_poll_interval(POLL_INTERVAL_MS)
         torrent_id = await self.waitRequest(request_id.value)
         self.torrents[magnet] = torrent_id
         return torrent_id
@@ -474,6 +510,7 @@ class Nuvio(GObject.Object):
         request.filename_hint = hint
         request_id = ctypes.c_uint64()
         self.check(self.lib.nuvio_engine_prepare_stream(self.engine, ctypes.byref(request), ctypes.byref(request_id)))
+        self._set_poll_interval(POLL_INTERVAL_MS)
         return await asyncio.wait_for(self.waitRequest(request_id.value), STREAM_TIMEOUT)
 
     async def stream(self, info_hash: str, file_index: int | None = None, trackers: list | None = None,
@@ -488,9 +525,11 @@ class Nuvio(GObject.Object):
             return
         request_id = ctypes.c_uint64()
         self.lib.nuvio_engine_stop_stream(self.engine, stream_id.encode(), ctypes.byref(request_id))
+        self._set_poll_interval(POLL_INTERVAL_MS)
 
     def reclaimDiskCache(self, target_bytes: int = 0):
         if not self.engine:
             return
         request_id = ctypes.c_uint64()
         self.lib.nuvio_engine_reclaim_disk_cache(self.engine, target_bytes, ctypes.byref(request_id))
+        self._set_poll_interval(POLL_INTERVAL_MS)
