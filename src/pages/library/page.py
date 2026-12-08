@@ -27,6 +27,8 @@ class LibraryPage(Adw.Bin):
         app = Gio.Application.get_default()
         self.stremio = app.stremio
         self.types = [""]
+        self._wanted_type = ""
+        self._sort_key = 0
         self.filter = Gtk.CustomFilter.new(self.filter_func)
         self.sorter = Gtk.CustomSorter.new(self.sort_func)
         self.type_dropdown.set_model(Gtk.StringList.new([_("All")]))
@@ -64,9 +66,18 @@ class LibraryPage(Adw.Bin):
             labels = [type_title(item) if item else _("All") for item in types]
             self.type_dropdown.set_model(Gtk.StringList.new(labels))
             self.type_dropdown.set_selected(types.index(selected) if selected in types else 0)
+        self._sync_filter_key()
         self.filter.changed(Gtk.FilterChange.DIFFERENT)
+        self._sync_sort_key()
         self.sorter.changed(Gtk.SorterChange.DIFFERENT)
         self.update_state()
+
+    def _sync_filter_key(self):
+        index = self.type_dropdown.get_selected()
+        self._wanted_type = self.types[index] if 0 <= index < len(self.types) else ""
+
+    def _sync_sort_key(self):
+        self._sort_key = self.sort_dropdown.get_selected()
 
     def update_state(self):
         self.stack.set_visible_child_name("grid" if self.model.get_n_items() else "empty")
@@ -74,12 +85,10 @@ class LibraryPage(Adw.Bin):
     def filter_func(self, item):
         if not item.in_library:
             return False
-        index = self.type_dropdown.get_selected()
-        wanted = self.types[index] if 0 <= index < len(self.types) else ""
-        return not wanted or item.type == wanted
+        return not self._wanted_type or item.type == self._wanted_type
 
     def sort_func(self, first, second, *args):
-        key = self.sort_dropdown.get_selected()
+        key = self._sort_key
         if key == 0:
             return compare(second.last_watched or second.modified_at, first.last_watched or first.modified_at)
         if key == 1:
@@ -88,8 +97,10 @@ class LibraryPage(Adw.Bin):
 
     @Gtk.Template.Callback()
     def on_filter_changed(self, dropdown, pspec):
+        self._sync_filter_key()
         self.filter.changed(Gtk.FilterChange.DIFFERENT)
 
     @Gtk.Template.Callback()
     def on_sort_changed(self, dropdown, pspec):
+        self._sync_sort_key()
         self.sorter.changed(Gtk.SorterChange.DIFFERENT)

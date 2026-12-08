@@ -25,6 +25,7 @@ class AddonsPage(Adw.Bin):
         self.images = app.images
         self.catalog = Gio.ListStore(item_type=models.Addon)
         self.catalog_task = None
+        self._query = ""
 
         self.filter = Gtk.CustomFilter.new(self.matches)
         self.available_filter = Gtk.CustomFilter.new(lambda addon: not addon.installed and self.matches(addon))
@@ -71,15 +72,14 @@ class AddonsPage(Adw.Bin):
         self.refilter()
 
     def refilter(self):
+        self._query = self.search_entry.get_text().strip().lower()
         self.filter.changed(Gtk.FilterChange.DIFFERENT)
         self.available_filter.changed(Gtk.FilterChange.DIFFERENT)
 
     def matches(self, addon):
-        text = self.search_entry.get_text().strip()
-        if not text:
+        if not self._query:
             return True
-        query = text.lower()
-        return query in addon.name.lower() or query in (addon.description or "").lower()
+        return self._query in addon.name.lower() or self._query in (addon.description or "").lower()
 
     def toast(self, message: str):
         Gio.Application.get_default().activate_action("show_toast", GLib.Variant("s", message))
