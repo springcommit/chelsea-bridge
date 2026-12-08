@@ -42,6 +42,8 @@ class ThumbPreview(Gtk.GLArea):
         self.render_context = None
         self.proc_address = None
         self.gl_get_integerv = None
+        self._framebuffer = ctypes.c_int(0)
+        self._fbo = {"w": 0, "h": 0, "fbo": 0}
         self.time = None
         self.seeking = False
 
@@ -81,11 +83,12 @@ class ThumbPreview(Gtk.GLArea):
     def do_render(self, context):
         if self.render_context is None:
             return False
-        framebuffer = ctypes.c_int(0)
-        self.gl_get_integerv(GL_FRAMEBUFFER_BINDING, ctypes.byref(framebuffer))
+        self.gl_get_integerv(GL_FRAMEBUFFER_BINDING, ctypes.byref(self._framebuffer))
         scale = self.get_scale_factor()
-        self.render_context.render(flip_y=True, opengl_fbo={
-            "w": self.get_width() * scale, "h": self.get_height() * scale, "fbo": framebuffer.value})
+        self._fbo["w"] = self.get_width() * scale
+        self._fbo["h"] = self.get_height() * scale
+        self._fbo["fbo"] = self._framebuffer.value
+        self.render_context.render(flip_y=True, opengl_fbo=self._fbo)
         return True
 
     def load(self, url: str, headers: dict | None = None):

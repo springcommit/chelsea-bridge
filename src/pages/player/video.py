@@ -87,6 +87,9 @@ class MpvVideo(Gtk.GLArea):
         self.update_queued = False
         self.gl_get_integerv = None
         self.proc_address = None
+        self._viewport = (ctypes.c_int * 4)()
+        self._framebuffer = ctypes.c_int(0)
+        self._fbo = {"w": 0, "h": 0, "fbo": 0}
 
         self.player = mpv.MPV(**dict(PLAYER_OPTIONS, **options))
         for name in self.OBSERVED:
@@ -170,15 +173,16 @@ class MpvVideo(Gtk.GLArea):
     def do_render(self, context):
         if self.render_context is None:
             return False
-        viewport = (ctypes.c_int * 4)()
-        framebuffer = ctypes.c_int(0)
-        self.gl_get_integerv(GL_VIEWPORT, viewport)
-        self.gl_get_integerv(GL_FRAMEBUFFER_BINDING, ctypes.byref(framebuffer))
-        width, height = viewport[2], viewport[3]
+        self.gl_get_integerv(GL_VIEWPORT, self._viewport)
+        self.gl_get_integerv(GL_FRAMEBUFFER_BINDING, ctypes.byref(self._framebuffer))
+        width, height = self._viewport[2], self._viewport[3]
         if width <= 0 or height <= 0:
             scale = self.get_scale_factor()
             width, height = self.get_width() * scale, self.get_height() * scale
-        self.render_context.render(flip_y=True, opengl_fbo={"w": width, "h": height, "fbo": framebuffer.value})
+        self._fbo["w"] = width
+        self._fbo["h"] = height
+        self._fbo["fbo"] = self._framebuffer.value
+        self.render_context.render(flip_y=True, opengl_fbo=self._fbo)
         return True
 
     def play(self, url: str, start: float = 0.0, headers: dict | None = None):
