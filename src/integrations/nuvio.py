@@ -306,8 +306,6 @@ class Nuvio(GObject.Object):
             self.poll_source = 0
         self.poll_interval = 0
         self._last_stats_at = 0.0
-        self.poll_interval = 0
-        self._last_stats_at = 0.0
         if self.engine:
             self.lib.nuvio_engine_destroy(self.engine)
             self.engine = ctypes.c_void_p()
