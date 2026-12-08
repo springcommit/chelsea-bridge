@@ -54,7 +54,9 @@ def show_page(app, page: Adw.NavigationPage):
 
 
 def show_dialog(app, dialog: Adw.Dialog):
-    dialog.present(get_window(app))
+    window = get_window(app)
+    parent = window.get_visible_dialog() if hasattr(window, "get_visible_dialog") else None
+    dialog.present(parent or window)
 
 
 def show_toast(app, message: str):

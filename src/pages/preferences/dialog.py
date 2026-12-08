@@ -163,8 +163,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
     @Gtk.Template.Callback()
     def on_sign_in_activated(self, button):
-        from ..setup import SetupDialog
-        SetupDialog(login_only=True).present(self)
+        Gio.Application.get_default().activate_action("sign_in", None)
 
     @Gtk.Template.Callback()
     def on_sign_out_activated(self, button):
