@@ -1,6 +1,8 @@
 import asyncio
 import copy
 import json
+import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from gettext import gettext as _
 from pathlib import Path
@@ -41,8 +43,34 @@ API_TIMEOUT = 20
 ADDON_TIMEOUT = 15
 STREAM_TIMEOUT = 25
 META_HEDGE_DELAY = 1.5
+CATALOG_CACHE_TTL = 300
+CATALOG_CACHE_MAX = 64
 FETCH_CONNECTIONS = 16
 WATCHED_THRESHOLD = 0.9
+
+
+def _library_fingerprint(raws: list | None) -> tuple:
+    if not raws:
+        return ()
+    items = []
+    for raw in raws:
+        if not raw.get("_id"):
+            continue
+        state = raw.get("state") or {}
+        items.append((
+            raw.get("_id"),
+            raw.get("_mtime"),
+            bool(raw.get("removed")),
+            bool(raw.get("temp")),
+            raw.get("name"),
+            raw.get("poster"),
+            raw.get("posterShape"),
+            state.get("lastWatched"),
+            state.get("timeOffset"),
+            state.get("duration"),
+            state.get("video_id"),
+        ))
+    return tuple(items)
 
 
 class ServerUnreachable(IntegrationError):
@@ -115,6 +143,7 @@ class Stremio(Integration):
         self.library_items = {}
         self.last_addons = None
         self.last_library = None
+        self.catalog_cache = OrderedDict()
         self.http = create_async_client(
             headers=HEADERS,
             timeout=httpx.Timeout(API_TIMEOUT, pool=None),
@@ -126,6 +155,9 @@ class Stremio(Integration):
         close_client(self.http)
 
 
+    def _protected_model_ids(self) -> set:
+        return set(self.library_items.keys())
+
     def useProfile(self, profile: dict):
         self.ready = False
         self.profile = profile
@@ -136,9 +168,11 @@ class Stremio(Integration):
         self.library_items = {}
         self.last_addons = None
         self.last_library = None
+        self.catalog_cache.clear()
         for (item_type, key), model in self.loaded_models.items():
             if item_type == 'Meta':
                 model.update_data(in_library=False, progress=0.0)
+        self.loaded_models.clear()
         self.replace(self.library, [])
         self.replace(self.addons, [])
 
@@ -373,6 +407,7 @@ class Stremio(Integration):
         if entries == self.last_addons:
             return
         self.last_addons = entries
+        self.catalog_cache.clear()
 
         addons = []
         for transport_url, manifest, flags in entries:
@@ -416,6 +451,7 @@ class Stremio(Integration):
         for addon in addons:
             addon.installed = True
         self.replace(self.addons, addons)
+        self.catalog_cache.clear()
         self.addons_revision += 1
         self.catalog_revision += 1
 
@@ -512,7 +548,23 @@ class Stremio(Integration):
         if catalog.genre_required and not genre and catalog.genres:
             genre = catalog.genres[0]
         key = ('catalog', catalog.key, skip, genre)
-        return await self.shared(key, lambda: self.fetchCatalog(catalog, genre=genre, skip=skip or None))
+        cached = self.catalog_cache.get(key)
+        if cached is not None:
+            fetched_at, metas = cached
+            if time.monotonic() - fetched_at < CATALOG_CACHE_TTL:
+                self.catalog_cache.move_to_end(key)
+                return list(metas)
+            self.catalog_cache.pop(key, None)
+
+        async def fetch():
+            metas = await self.fetchCatalog(catalog, genre=genre, skip=skip or None)
+            self.catalog_cache[key] = (time.monotonic(), metas)
+            self.catalog_cache.move_to_end(key)
+            while len(self.catalog_cache) > CATALOG_CACHE_MAX:
+                self.catalog_cache.popitem(last=False)
+            return list(metas)
+
+        return await self.shared(key, fetch)
 
     async def search(self, catalog: models.Catalog, query: str) -> list[models.Meta]:
         return await self.shared(('search', catalog.key, query),
@@ -627,9 +679,10 @@ class Stremio(Integration):
             raws = await self.authed("datastoreGet", {"collection": LIBRARY_COLLECTION, "ids": [], "all": True})
         else:
             raws = await asyncio.to_thread(self.readLocalLibrary)
-        if raws == self.last_library:
+        fingerprint = _library_fingerprint(raws)
+        if fingerprint == self.last_library:
             return
-        self.last_library = copy.deepcopy(raws)
+        self.last_library = fingerprint
         items = [self.makeLibraryItem(raw) for raw in raws or [] if raw.get("_id")]
         self.library_items = {item.id: item for item in items}
         self.replace(self.library, items)

@@ -1,9 +1,12 @@
 import asyncio
+from collections import OrderedDict
 
 from gi.repository import Gio, GObject
 
 from ..core.async_utils import shared_task
 from . import models
+
+MAX_LOADED_MODELS = 2000
 
 
 class IntegrationError(Exception):
@@ -38,7 +41,7 @@ class Integration(GObject.Object):
         super().__init__()
         self.background = set()
         self.pending = {}
-        self.loaded_models = {}
+        self.loaded_models = OrderedDict()
         self.addons = Gio.ListStore(item_type=models.Addon)
         self.library = Gio.ListStore(item_type=models.LibraryItem)
 
@@ -56,14 +59,45 @@ class Integration(GObject.Object):
     def shared(self, key, factory):
         return shared_task(self.pending, key, factory)
 
+    def _protected_model_ids(self) -> set:
+        return set()
+
+    def prune_models(self, protected_ids: set | None = None):
+        if len(self.loaded_models) <= MAX_LOADED_MODELS:
+            return
+        protected = protected_ids or set()
+        for key in list(self.loaded_models):
+            if len(self.loaded_models) <= MAX_LOADED_MODELS:
+                break
+            item_type, item_id = key
+            if item_type not in ("Meta", "Video"):
+                continue
+            if item_type == "Meta":
+                meta_id = item_id[1] if isinstance(item_id, tuple) and len(item_id) > 1 else item_id
+                if meta_id in protected:
+                    continue
+            else:
+                video = self.loaded_models[key]
+                if getattr(video, "meta_id", "") in protected:
+                    continue
+            self.loaded_models.pop(key, None)
+
     def modelFor(self, item_type: str, item_id) -> GObject.Object:
         key = (item_type, item_id)
         if key not in self.loaded_models:
             self.loaded_models[key] = self.MODEL_CLASSES[item_type]()
+            if len(self.loaded_models) > MAX_LOADED_MODELS:
+                self.prune_models(self._protected_model_ids())
+        else:
+            self.loaded_models.move_to_end(key)
         return self.loaded_models[key]
 
     def getModel(self, item_type: str, model_id) -> GObject.Object | None:
-        return self.loaded_models.get((item_type, model_id))
+        key = (item_type, model_id)
+        model = self.loaded_models.get(key)
+        if model is not None:
+            self.loaded_models.move_to_end(key)
+        return model
 
     @staticmethod
     def replace(store: Gio.ListStore, items: list):
