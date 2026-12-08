@@ -1,4 +1,6 @@
 import ctypes
+import threading
+import time
 
 from gi.repository import GLib, GObject, Gtk
 
@@ -90,6 +92,12 @@ class MpvVideo(Gtk.GLArea):
         self._viewport = (ctypes.c_int * 4)()
         self._framebuffer = ctypes.c_int(0)
         self._fbo = {"w": 0, "h": 0, "fbo": 0}
+        self._time_pos_lock = threading.Lock()
+        self._pending_time_pos = None
+        self._time_pos_queued = False
+        self._last_time_pos_emit = 0.0
+        self._time_pos_interval = 0.2
+        self._time_pos_source = 0
 
         self.player = mpv.MPV(**dict(PLAYER_OPTIONS, **options))
         for name in self.OBSERVED:
@@ -108,7 +116,53 @@ class MpvVideo(Gtk.GLArea):
             self.emit("message", name)
         return GLib.SOURCE_REMOVE
 
+    def set_time_pos_interval(self, seconds: float):
+        with self._time_pos_lock:
+            previous = self._time_pos_interval
+            self._time_pos_interval = seconds
+            if seconds < previous:
+                self._last_time_pos_emit = 0.0
+
+    def flush_time_pos(self):
+        with self._time_pos_lock:
+            self._last_time_pos_emit = 0.0
+            value = self._pending_time_pos
+            if self._time_pos_source:
+                GLib.source_remove(self._time_pos_source)
+                self._time_pos_source = 0
+            self._pending_time_pos = None
+            self._time_pos_queued = False
+        if value is None:
+            value = self.get("time-pos", None)
+        if self.player is not None and value is not None:
+            with self._time_pos_lock:
+                self._last_time_pos_emit = time.monotonic()
+            self.emit("property-changed", "time-pos", value)
+
+    def _emit_time_pos(self):
+        with self._time_pos_lock:
+            value = self._pending_time_pos
+            self._pending_time_pos = None
+            self._time_pos_queued = False
+            self._time_pos_source = 0
+            self._last_time_pos_emit = time.monotonic()
+        if self.player is not None and value is not None:
+            self.emit("property-changed", "time-pos", value)
+        return GLib.SOURCE_REMOVE
+
     def on_property(self, name, value):
+        if name == "time-pos":
+            with self._time_pos_lock:
+                self._pending_time_pos = value
+                if self._time_pos_queued:
+                    return
+                self._time_pos_queued = True
+                delay = self._time_pos_interval - (time.monotonic() - self._last_time_pos_emit)
+                if delay <= 0:
+                    self._time_pos_source = GLib.idle_add(self._emit_time_pos)
+                else:
+                    self._time_pos_source = GLib.timeout_add(max(1, int(delay * 1000)), self._emit_time_pos)
+            return
         GLib.idle_add(self.emit_property, name, value)
 
     def emit_property(self, name, value):
@@ -121,6 +175,8 @@ class MpvVideo(Gtk.GLArea):
             reason = getattr(event.data, "reason", None)
             GLib.idle_add(self.emit_end, str(reason))
         elif event.event_id.value == mpv.MpvEventID.PLAYBACK_RESTART:
+            with self._time_pos_lock:
+                self._last_time_pos_emit = 0.0
             GLib.idle_add(self.emit_restart)
 
     def emit_restart(self):
@@ -186,6 +242,8 @@ class MpvVideo(Gtk.GLArea):
         return True
 
     def play(self, url: str, start: float = 0.0, headers: dict | None = None):
+        with self._time_pos_lock:
+            self._last_time_pos_emit = 0.0
         self.player.http_header_fields = (
             [f"{key}: {value}" for key, value in headers.items()] if headers else []
         )
@@ -248,9 +306,13 @@ class MpvVideo(Gtk.GLArea):
         self.command("stop")
 
     def seek_absolute(self, seconds: float):
+        with self._time_pos_lock:
+            self._last_time_pos_emit = 0.0
         self.command("seek", str(seconds), "absolute")
 
     def seek_relative(self, seconds: float):
+        with self._time_pos_lock:
+            self._last_time_pos_emit = 0.0
         self.command("seek", str(seconds), "relative")
 
     def set_paused(self, paused: bool):
@@ -284,6 +346,12 @@ class MpvVideo(Gtk.GLArea):
         self.set(prop, value)
 
     def shutdown(self):
+        with self._time_pos_lock:
+            if self._time_pos_source:
+                GLib.source_remove(self._time_pos_source)
+                self._time_pos_source = 0
+            self._time_pos_queued = False
+            self._pending_time_pos = None
         if self.player is None:
             return
         player, self.player = self.player, None

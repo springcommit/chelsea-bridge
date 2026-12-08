@@ -155,6 +155,8 @@ class PlayerPage(Adw.NavigationPage):
         self.volume_scale.add_mark(100.0, Gtk.PositionType.BOTTOM, None)
         self.volume_scale_adj.set_value(self.settings.get_double("volume"))
         self.video_progress_adj.connect("value-changed", self.on_progress_changed)
+        self.revealer_ui.connect("notify::reveal-child", self.on_ui_reveal_changed)
+        self.video_widget.set_time_pos_interval(0.2 if self.revealer_ui.get_reveal_child() else 1.0)
 
         preferred_subtitles = code_list(self.settings.get_string("subtitle-language"))
         hide_other_subtitles = self.settings.get_boolean("hide-other-subtitles")
@@ -545,10 +547,18 @@ class PlayerPage(Adw.NavigationPage):
         self.play_pause_btn.update_property([Gtk.AccessibleProperty.LABEL], [_("Play") if paused else _("Pause")])
         self.chrome.show_icon_indicator(pause if paused else play)
 
+    def on_ui_reveal_changed(self, revealer, pspec):
+        revealed = revealer.get_reveal_child()
+        self.video_widget.set_time_pos_interval(0.2 if revealed else 1.0)
+        if revealed:
+            self.video_widget.flush_time_pos()
+            self.update_progress(self.position)
+
     def on_property_changed(self, widget, name, value):
         if name == "time-pos" and value is not None:
             self.position = value
-            self.update_progress(value)
+            if self.revealer_ui.get_reveal_child():
+                self.update_progress(value)
             self.skip_controller.on_position(value, self.duration, self.playlist.next_episode())
         elif name == "duration" and value:
             self.seek_preview.schedule_thumbnails(self.session.url, self.session.stream.headers)
