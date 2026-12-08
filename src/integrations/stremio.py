@@ -10,6 +10,7 @@ import httpx
 from gi.repository import GLib
 
 from ..core.constants import HEADERS
+from ..core.http import close_client, create_async_client
 from . import models
 from .endpoints import (
     ADDON_CATALOG_URL,
@@ -113,12 +114,15 @@ class Stremio(Integration):
         self.library_items = {}
         self.last_addons = None
         self.last_library = None
-        self.http = httpx.AsyncClient(
+        self.http = create_async_client(
             headers=HEADERS,
             timeout=httpx.Timeout(API_TIMEOUT, pool=None),
             limits=httpx.Limits(max_connections=FETCH_CONNECTIONS),
-            follow_redirects=True,
         )
+
+    def close(self):
+        super().close()
+        close_client(self.http)
 
 
     def useProfile(self, profile: dict):

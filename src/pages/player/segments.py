@@ -2,6 +2,8 @@ from gettext import gettext as _
 
 import httpx
 
+from ...core.http import shared_client
+
 INTRODB_URL = "https://api.introdb.app/segments"
 TIMEOUT_S = 10
 CHAPTER_KINDS = {
@@ -40,10 +42,10 @@ async def introdb_segments(imdb_id: str, season: int = 0, episode: int = 0) -> l
     else:
         params["is_movie"] = "true"
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-            response = await client.get(INTRODB_URL, params=params)
-            response.raise_for_status()
-            data = response.json()
+        client = shared_client()
+        response = await client.get(INTRODB_URL, params=params, timeout=TIMEOUT_S)
+        response.raise_for_status()
+        data = response.json()
     except (httpx.HTTPError, ValueError) as error:
         print(f"player: no skip times for {imdb_id}: {error}")
         return []

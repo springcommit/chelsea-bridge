@@ -6,6 +6,7 @@ from pathlib import Path
 import httpx
 from gi.repository import Gio, GLib, GObject
 
+from ..core.http import close_client, create_async_client
 from ..core.media_paths import LIBRARIES, clean_title
 from . import models
 from .integration import Integration
@@ -68,7 +69,7 @@ class Jellyfin(Integration):
         self.profile = None
         self.user_id = ""
         self.token = ""
-        self.http = httpx.AsyncClient(timeout=30)
+        self.http = create_async_client(http2=False, timeout=30)
         self.server = server or JellyfinServer(
             self.http,
             realtime_monitor=lambda: self.settings.get_boolean("jellyfin-realtime-monitor"),
@@ -276,6 +277,10 @@ class Jellyfin(Integration):
         if titles_changed or progress != self.progress:
             self.progress = progress
             self.library_revision += 1
+
+    def close(self):
+        super().close()
+        close_client(self.http)
 
     def owns_meta(self, meta_id: str) -> bool:
         return is_jellyfin(meta_id)

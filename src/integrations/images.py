@@ -10,6 +10,7 @@ from gi.repository import Gdk, GLib, GObject
 
 from ..core.async_utils import shared_task
 from ..core.constants import HEADERS
+from ..core.http import HTTP2_AVAILABLE, close_client, create_async_client
 
 FETCH_CONNECTIONS = 8
 IMAGE_TIMEOUT = 15
@@ -24,19 +25,18 @@ class Images:
     def __init__(self, cache_name: str = "chelsea"):
         transport = httpx.AsyncHTTPTransport(
             retries=IMAGE_RETRIES,
+            http2=HTTP2_AVAILABLE,
             limits=httpx.Limits(max_connections=FETCH_CONNECTIONS),
         )
-        self.http = httpx.AsyncClient(
+        self.http = create_async_client(
             headers=HEADERS,
             transport=transport,
             timeout=httpx.Timeout(IMAGE_TIMEOUT, pool=None),
-            follow_redirects=True,
         )
-        self.priority_http = httpx.AsyncClient(
+        self.priority_http = create_async_client(
             headers=HEADERS,
             timeout=httpx.Timeout(IMAGE_TIMEOUT, pool=None),
             limits=httpx.Limits(max_connections=4),
-            follow_redirects=True,
         )
         cache_folder = Path(GLib.get_user_cache_dir()) / cache_name / "images"
         self.cache = Cache(
@@ -51,6 +51,8 @@ class Images:
         self.users = {}
 
     def close(self):
+        close_client(self.http)
+        close_client(self.priority_http)
         self.decoder.shutdown(wait=False, cancel_futures=True)
         self.cache.close()
 

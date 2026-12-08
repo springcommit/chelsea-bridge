@@ -4,6 +4,8 @@ from gettext import gettext as _
 import httpx
 from gi.repository import Adw, GLib, Gtk
 
+from ...core.http import shared_client
+
 PARENTS_GUIDE_URL = "https://api.tiffara.com/titles/{}/parentsGuide"
 TIMEOUT_S = 10
 CATEGORIES = {
@@ -34,10 +36,14 @@ async def content_warnings(imdb_id: str) -> list[tuple[str, str]]:
     if not imdb_id.startswith("tt"):
         return []
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-            response = await client.get(PARENTS_GUIDE_URL.format(imdb_id), headers={"Accept": "application/json"})
-            response.raise_for_status()
-            categories = response.json().get("parentsGuide") or []
+        client = shared_client()
+        response = await client.get(
+            PARENTS_GUIDE_URL.format(imdb_id),
+            headers={"Accept": "application/json"},
+            timeout=TIMEOUT_S,
+        )
+        response.raise_for_status()
+        categories = response.json().get("parentsGuide") or []
     except (httpx.HTTPError, ValueError) as error:
         print(f"player: no parents guide for {imdb_id}: {error}")
         return []
