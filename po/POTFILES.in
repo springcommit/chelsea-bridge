@@ -58,12 +58,12 @@ src/pages/downloads/downloading.blp
 src/pages/downloads/downloading.py
 src/pages/downloads/page.blp
 src/pages/downloads/page.py
+src/pages/downloads/stash.blp
+src/pages/downloads/stash.py
 src/pages/home/page.blp
 src/pages/home/page.py
 src/pages/library/page.blp
 src/pages/library/page.py
-src/pages/stash/page.blp
-src/pages/stash/page.py
 src/pages/player/advisory.py
 src/pages/player/bindings.py
 src/pages/player/chrome.py

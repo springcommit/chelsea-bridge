@@ -5,10 +5,10 @@ from gi.repository import Adw, Gio, Gtk
 from ...components import Grid
 from ...integrations import models
 from ...integrations.jellyfin import PAGE_SIZE
-from .filters import DEFAULT_FILTERS, StashFilters, copy_filters
+from .stash_filters import DEFAULT_FILTERS, StashFilters, copy_filters
 
 
-@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/stash/page.ui')
+@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/downloads/stash.ui')
 class StashPage(Adw.Bin):
     __gtype_name__ = "ChelseaStashPage"
 

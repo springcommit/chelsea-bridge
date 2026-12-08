@@ -1,6 +1,6 @@
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
-from ..stash import StashPage
+from .stash import StashPage
 from .downloading import DownloadingPage
 
 

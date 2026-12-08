@@ -40,7 +40,7 @@ def any_or(values: list) -> tuple:
     return (("", _("Any")),) + tuple((value, value) for value in values)
 
 
-@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/stash/filters.ui')
+@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/downloads/stash_filters.ui')
 class StashFilters(Adw.Dialog):
     __gtype_name__ = "ChelseaStashFilters"
 

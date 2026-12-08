@@ -56,10 +56,10 @@
     <file>pages/downloads/download_row.ui</file>
     <file>pages/downloads/downloading.ui</file>
     <file>pages/downloads/page.ui</file>
+    <file>pages/downloads/stash.ui</file>
+    <file>pages/downloads/stash_filters.ui</file>
     <file>pages/home/page.ui</file>
     <file>pages/library/page.ui</file>
-    <file>pages/stash/page.ui</file>
-    <file>pages/stash/filters.ui</file>
     <file>pages/player/options.ui</file>
     <file>pages/player/advisory.ui</file>
     <file>pages/player/page.ui</file>
