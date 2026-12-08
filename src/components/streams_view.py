@@ -4,16 +4,16 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from ...core.formats import episode_label
-from ...integrations import models
-from ...core.media_paths import magnet_uri
+from ..core.formats import episode_label
+from ..integrations import models
+from ..core.media_paths import magnet_uri
 from .stream_card import StreamCard
 
 STREAMS_PER_FRAME = 20
 FRAME_TIME_S = 0.016
 
 
-@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/details/streams_view.ui')
+@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/components/streams_view.ui')
 class StreamsView(Adw.Bin):
     __gtype_name__ = "ChelseaStreamsView"
 

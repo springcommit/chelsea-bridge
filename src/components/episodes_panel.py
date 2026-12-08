@@ -2,7 +2,7 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gio, Gtk
 
-from ...integrations import models
+from ..integrations import models
 from .episode_row import EpisodeRow
 from .streams_view import StreamsView
 
@@ -17,7 +17,7 @@ def streams_page(meta: models.Meta, video: models.Video | None, root: bool,
     return Adw.NavigationPage(title=title, tag="streams", child=toolbar)
 
 
-@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/details/panel.ui')
+@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/components/episodes_panel.ui')
 class EpisodesPanel(Adw.Bin):
     __gtype_name__ = "ChelseaEpisodesPanel"
 

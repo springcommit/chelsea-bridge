@@ -6,6 +6,8 @@ component_sources = [
   'donate.py',
   'download_location.py',
   'dropdowns.py',
+  'episode_row.py',
+  'episodes_panel.py',
   'file_grid.py',
   'grid.py',
   'hero.py',
@@ -19,6 +21,8 @@ component_sources = [
   'row.py',
   'shortcuts.py',
   'sidebar_button.py',
+  'stream_card.py',
+  'streams_view.py',
 ]
 
 install_data(component_sources, install_dir: moduledir / 'components')

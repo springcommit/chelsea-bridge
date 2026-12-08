@@ -4,11 +4,10 @@ from gettext import gettext as _
 
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
-from ...components import Hero, Row
+from ...components import EpisodesPanel, Hero, Row
 from ...core.formats import episode_code
 from ...integrations import models
 from .fix_match_dialog import FixMatchDialog
-from .panel import EpisodesPanel
 
 
 def stream_matcher(settings):

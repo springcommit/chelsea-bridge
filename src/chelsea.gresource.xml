@@ -35,6 +35,8 @@
 
     <file>components/card.ui</file>
     <file>components/donate.ui</file>
+    <file>components/episode_row.ui</file>
+    <file>components/episodes_panel.ui</file>
     <file>components/grid.ui</file>
     <file>components/hero.ui</file>
     <file>components/file_grid.ui</file>
@@ -42,16 +44,14 @@
     <file>components/magnet_dialog.ui</file>
     <file>components/row.ui</file>
     <file>components/shortcuts.ui</file>
+    <file>components/stream_card.ui</file>
+    <file>components/streams_view.ui</file>
     <file>main_view.ui</file>
     <file>window.ui</file>
     <file>pages/addons/addon_row.ui</file>
     <file>pages/addons/page.ui</file>
-    <file>pages/details/episode_row.ui</file>
     <file>pages/details/fix_match_dialog.ui</file>
     <file>pages/details/page.ui</file>
-    <file>pages/details/panel.ui</file>
-    <file>pages/details/stream_card.ui</file>
-    <file>pages/details/streams_view.ui</file>
     <file>pages/discover/page.ui</file>
     <file>pages/downloads/download_row.ui</file>
     <file>pages/downloads/downloading.ui</file>

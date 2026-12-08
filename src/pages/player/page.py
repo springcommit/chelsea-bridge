@@ -4,10 +4,9 @@ from gettext import gettext as _
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from ...core.formats import duration_text, episode_code
-from ...components.hero import HeroLogo
+from ...components import EpisodesPanel, HeroLogo
 from ...integrations import models
 from ...core.languages import code_list
-from ..details.panel import EpisodesPanel
 from .advisory import AdvisoryOverlay, content_warnings
 from .bindings import (
     MESSAGE_ESCAPE,

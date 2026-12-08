@@ -2,13 +2,13 @@ from gettext import gettext as _
 
 from gi.repository import Gio, GObject, Gtk
 
-from ...core.formats import release_date
-from ...integrations import models
+from ..core.formats import release_date
+from ..integrations import models
 
 THUMBNAIL_HEIGHT = 90
 
 
-@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/details/episode_row.ui')
+@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/components/episode_row.ui')
 class EpisodeRow(Gtk.ListBoxRow):
     __gtype_name__ = "ChelseaEpisodeRow"
 

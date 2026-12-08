@@ -1,11 +1,11 @@
 from gi.repository import Gio, GObject, Gtk
 
-from ...integrations import models
+from ..integrations import models
 
 ACTIONS = ("play-from-start", "download", "copy-link", "open-external")
 
 
-@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/details/stream_card.ui')
+@Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/components/stream_card.ui')
 class StreamCard(Gtk.Box):
     __gtype_name__ = "ChelseaStreamCard"
 
