@@ -42,16 +42,22 @@ template $ChelseaEpisodesPanel : Adw.Bin {
           Gtk.StackPage {
             name: "list";
 
-            child: Gtk.ScrolledWindow {
+            child: Gtk.ScrolledWindow episodes_scroller {
               hscrollbar-policy: never;
 
-              child: Gtk.ListBox episode_list {
+              child: Gtk.ListView episode_list {
                 styles [
                   "navigation-sidebar"
                 ]
 
-                selection-mode: none;
-                row-activated => $on_episode_activated();
+                single-click-activate: true;
+                activate => $on_activate();
+
+                factory: Gtk.SignalListItemFactory {
+                  setup => $on_setup();
+                  bind => $on_bind();
+                  unbind => $on_unbind();
+                };
               };
             };
           }

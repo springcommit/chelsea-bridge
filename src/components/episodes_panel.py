@@ -25,17 +25,21 @@ class EpisodesPanel(Adw.Bin):
     episodes_page = Gtk.Template.Child()
     season_dropdown = Gtk.Template.Child()
     episodes_stack = Gtk.Template.Child()
+    episodes_scroller = Gtk.Template.Child()
     episode_list = Gtk.Template.Child()
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.app = Gio.Application.get_default()
+        self.images = self.app.images
         self.integration = self.app.media.primary
         self.meta = None
         self.seasons = []
         self.episodes_by_season = {}
         self.syncing_seasons = False
         self.on_play = None
+        self.store = Gio.ListStore(item_type=models.Video)
+        self.episode_list.set_model(Gtk.NoSelection(model=self.store))
 
     def set_meta(self, meta: models.Meta, integration=None, on_play=None,
                  current_video: models.Video | None = None):
@@ -74,15 +78,16 @@ class EpisodesPanel(Adw.Bin):
         self.fill_episodes()
 
     def fill_episodes(self):
-        self.episode_list.remove_all()
         index = self.season_dropdown.get_selected()
         if not (0 <= index < len(self.seasons)):
+            self.store.remove_all()
             self.episodes_stack.set_visible_child_name("empty")
             return
         season = self.seasons[index]
-        for video in self.episodes_by_season.get(season, ()):
-            self.episode_list.append(EpisodeRow(video))
-        self.episodes_stack.set_visible_child_name("list")
+        episodes = self.episodes_by_season.get(season, ())
+        self.store.splice(0, self.store.get_n_items(), episodes)
+        self.episodes_scroller.get_vadjustment().set_value(0)
+        self.episodes_stack.set_visible_child_name("list" if episodes else "empty")
 
     def show_episodes(self, current_video: models.Video | None = None):
         if self.meta is None or not self.meta.is_series:
@@ -107,5 +112,25 @@ class EpisodesPanel(Adw.Bin):
             self.fill_episodes()
 
     @Gtk.Template.Callback()
-    def on_episode_activated(self, listbox, row):
-        self.show_streams(row.video)
+    def on_setup(self, factory, list_item):
+        list_item.set_activatable(True)
+        list_item.set_child(EpisodeRow())
+
+    @Gtk.Template.Callback()
+    def on_bind(self, factory, list_item):
+        row = list_item.get_child()
+        video = list_item.get_item()
+        row.video = video
+        row.task = self.images.startThumbnail(video, "thumbnail", "paintable") if video is not None else None
+
+    @Gtk.Template.Callback()
+    def on_unbind(self, factory, list_item):
+        row = list_item.get_child()
+        if row.video is not None:
+            self.images.stopThumbnail(row.video, row.task)
+        row.task = None
+        row.video = None
+
+    @Gtk.Template.Callback()
+    def on_activate(self, listview, position):
+        self.show_streams(self.store.get_item(position))
