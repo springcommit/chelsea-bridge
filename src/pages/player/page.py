@@ -30,6 +30,7 @@ from .window_size import animate_window_size, video_shaped_size
 
 SAVE_INTERVAL_S = 10
 STATUS_INTERVAL_MS = 1000
+VOLUME_SAVE_DELAY_MS = 250
 
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/player/page.ui')
@@ -115,6 +116,7 @@ class PlayerPage(Adw.NavigationPage):
         self.task = None
         self.status_source = 0
         self.save_source = 0
+        self.volume_save_source = 0
         self.inhibit_cookie = 0
         self.window = None
         self.window_handlers = []
@@ -297,7 +299,7 @@ class PlayerPage(Adw.NavigationPage):
             self.window.set_cursor(None)
             self.window.aspect_lock.set_ratio(0)
         self.set_inhibit(False)
-        for name in ("status_source", "save_source"):
+        for name in ("status_source", "save_source", "volume_save_source"):
             source = getattr(self, name)
             if source:
                 GLib.source_remove(source)
@@ -629,8 +631,15 @@ class PlayerPage(Adw.NavigationPage):
         if volume > 0 and self.video_widget.get("mute", False):
             self.video_widget.set_mute(False)
         self.update_volume_icon()
-        self.settings.set_double("volume", volume)
+        if self.volume_save_source:
+            GLib.source_remove(self.volume_save_source)
+        self.volume_save_source = GLib.timeout_add(VOLUME_SAVE_DELAY_MS, self.flush_volume_state)
+
+    def flush_volume_state(self):
+        self.volume_save_source = 0
+        self.settings.set_double("volume", self.volume_scale_adj.get_value())
         self.app.mpris.update()
+        return GLib.SOURCE_REMOVE
 
     def on_end_file(self, widget, reason):
         if reason != "4" or self.switching:
