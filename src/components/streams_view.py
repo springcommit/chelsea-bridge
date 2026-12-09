@@ -9,9 +9,6 @@ from ..integrations import models
 from ..core.media_paths import magnet_uri
 from .stream_card import StreamCard
 
-STREAMS_PER_FRAME = 20
-FRAME_TIME_S = 0.016
-
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/components/streams_view.ui')
 class StreamsView(Adw.Bin):
@@ -69,9 +66,7 @@ class StreamsView(Adw.Bin):
                     continue
                 self.add_source(source)
                 self.stack.set_visible_child_name("streams")
-                for start in range(0, len(streams), STREAMS_PER_FRAME):
-                    self.store.splice(self.store.get_n_items(), 0, streams[start:start + STREAMS_PER_FRAME])
-                    await asyncio.sleep(FRAME_TIME_S)
+                self.store.splice(self.store.get_n_items(), 0, streams)
         finally:
             if self.task is asyncio.current_task():
                 self.task = None
