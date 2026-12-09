@@ -9,6 +9,7 @@ import httpx
 from gi.repository import Gio, GLib, GObject
 
 from .core.constants import HEADERS
+from .core.http import close_client, create_async_client
 from .integrations import models
 from .core.media_paths import default_folder, media_path, unique_path
 
@@ -37,8 +38,7 @@ class Downloads(GObject.Object):
         self.store = Gio.ListStore(item_type=models.Download)
         self.finished = Gio.ListStore(item_type=models.Download)
         self.tasks = {}
-        self.http = httpx.AsyncClient(headers=HEADERS, timeout=httpx.Timeout(30, read=None),
-                                      follow_redirects=True)
+        self.http = create_async_client(headers=HEADERS, timeout=httpx.Timeout(30, read=None))
         self.load_history()
 
     def history_path(self) -> Path:
@@ -142,6 +142,7 @@ class Downloads(GObject.Object):
     def close(self):
         for task in self.tasks.values():
             task.cancel()
+        close_client(self.http)
         self.save_history()
 
     async def source_url(self, item: models.Download) -> str:
