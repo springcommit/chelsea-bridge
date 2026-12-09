@@ -14,11 +14,19 @@ from .integrations import models
 from .core.media_paths import default_folder, media_path, unique_path
 
 CHUNK_SIZE = 256 * 1024
+WRITE_BUFFER_SIZE = 1024 * 1024
 UPDATE_INTERVAL_S = 0.5
 MAX_RUNNING = 2
 SAVED_FIELDS = ("id", "title", "subtitle", "poster", "meta_id", "meta_type", "video_id",
                 "path", "url", "info_hash", "file_index", "trackers", "headers",
                 "state", "size", "downloaded")
+
+
+def _write_json_atomic(path: Path, payload: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(payload)
+    temporary.replace(path)
 
 
 class Downloads(GObject.Object):
@@ -38,6 +46,9 @@ class Downloads(GObject.Object):
         self.store = Gio.ListStore(item_type=models.Download)
         self.finished = Gio.ListStore(item_type=models.Download)
         self.tasks = {}
+        self._save_task = None
+        self._save_dirty = False
+        self._pending_payload = None
         self.http = create_async_client(headers=HEADERS, timeout=httpx.Timeout(30, read=None))
         self.load_history()
 
@@ -49,28 +60,85 @@ class Downloads(GObject.Object):
             entries = json.loads(self.history_path().read_text())
         except (FileNotFoundError, ValueError):
             return
+        has_finished = False
         for entry in entries:
             item = models.Download()
             item.update_data(**{key: value for key, value in entry.items() if key in SAVED_FIELDS})
             if not item.title:
                 item.title = Path(item.path).stem
             if item.state == "done":
-                if Path(item.path).exists():
-                    item.progress = 1.0
-                    self.finished.append(item)
+                item.progress = 1.0
+                self.finished.append(item)
+                has_finished = True
                 continue
             if item.state in ("downloading", "queued"):
                 item.state = "paused"
             if item.size:
                 item.progress = item.downloaded / item.size
             self.store.append(item)
+        if has_finished:
+            GLib.idle_add(self._schedule_prune_missing)
 
-    def save_history(self):
+    def _schedule_prune_missing(self):
+        if self.finished.get_n_items() > 0:
+            asyncio.create_task(self._prune_missing_finished())
+        return GLib.SOURCE_REMOVE
+
+    async def _prune_missing_finished(self):
+        paths = [item.path for item in self.finished]
+        missing = await asyncio.to_thread(lambda: {path for path in paths if not Path(path).exists()})
+        if not missing:
+            return
+        changed = False
+        for item in list(self.finished):
+            if item.path in missing:
+                found, position = self.finished.find(item)
+                if found:
+                    self.finished.remove(position)
+                    changed = True
+        if changed:
+            self.save_history()
+
+    def save_history(self, sync: bool = False):
         items = list(self.store) + list(self.finished)
         entries = [{key: item.get_property(key) for key in SAVED_FIELDS} for item in items]
+        payload = json.dumps(entries)
         path = self.history_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(entries))
+        if sync:
+            if self._save_task is not None:
+                self._save_task.cancel()
+                self._save_task = None
+            self._save_dirty = False
+            self._pending_payload = None
+            _write_json_atomic(path, payload)
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            _write_json_atomic(path, payload)
+            return
+        if loop.is_closed():
+            _write_json_atomic(path, payload)
+            return
+        self._pending_payload = payload
+        if self._save_task is not None and not self._save_task.done():
+            self._save_dirty = True
+            return
+        self._save_dirty = False
+        self._save_task = loop.create_task(self._flush_history(path))
+
+    async def _flush_history(self, path: Path):
+        try:
+            while True:
+                payload, self._pending_payload = self._pending_payload, None
+                self._save_dirty = False
+                if payload is not None:
+                    await asyncio.to_thread(_write_json_atomic, path, payload)
+                if not self._save_dirty or self._pending_payload is None:
+                    break
+        finally:
+            if self._save_task is asyncio.current_task():
+                self._save_task = None
 
     def update_active(self):
         self.active = sum(1 for item in self.store if item.state in ("downloading", "queued"))
@@ -143,7 +211,7 @@ class Downloads(GObject.Object):
         for task in self.tasks.values():
             task.cancel()
         close_client(self.http)
-        self.save_history()
+        self.save_history(sync=True)
 
     async def source_url(self, item: models.Download) -> str:
         if not item.info_hash:
@@ -205,13 +273,28 @@ class Downloads(GObject.Object):
             shown = done
             shown_at = time.monotonic()
             with open(path, "ab" if offset else "wb") as output:
-                async for chunk in response.aiter_bytes(CHUNK_SIZE):
-                    await asyncio.to_thread(output.write, chunk)
-                    done += len(chunk)
-                    now = time.monotonic()
-                    if now - shown_at >= UPDATE_INTERVAL_S:
-                        speed = (done - shown) / (now - shown_at)
-                        shown, shown_at = done, now
-                        progress = done / item.size if item.size else 0.0
-                        item.update_data(downloaded=done, progress=progress, speed=speed)
+                buffer = bytearray()
+                try:
+                    async for chunk in response.aiter_bytes(CHUNK_SIZE):
+                        buffer.extend(chunk)
+                        done += len(chunk)
+                        if len(buffer) >= WRITE_BUFFER_SIZE:
+                            data = bytes(buffer)
+                            buffer.clear()
+                            await asyncio.to_thread(output.write, data)
+                        now = time.monotonic()
+                        if now - shown_at >= UPDATE_INTERVAL_S:
+                            speed = (done - shown) / (now - shown_at)
+                            shown, shown_at = done, now
+                            progress = done / item.size if item.size else 0.0
+                            item.update_data(downloaded=done, progress=progress, speed=speed)
+                    if buffer:
+                        data = bytes(buffer)
+                        buffer.clear()
+                        await asyncio.to_thread(output.write, data)
+                except BaseException:
+                    if buffer:
+                        output.write(buffer)
+                        buffer.clear()
+                    raise
             item.downloaded = done
