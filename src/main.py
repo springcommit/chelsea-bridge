@@ -20,6 +20,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from . import actions, player_launcher
 from .core import profiles
 from .core.constants import APPLICATION_ID, DONATE_URL, NAME, RESOURCE_PATH, WEBSITE
+from .core.http import close_shared_client
 from .downloads import Downloads
 from .core.gpu import prefer_nvidia_gpu
 from .integrations import Images, Jellyfin, LoginFailed, MediaHub, Nuvio, Stremio
@@ -225,6 +226,7 @@ class ChelseaApplication(Adw.Application):
         self.media.close()
         self.images.close()
         self.downloads.close()
+        close_shared_client()
         self.jellyfin.terminate_instance()
         self.engine.stop()
         Adw.Application.do_shutdown(self)
