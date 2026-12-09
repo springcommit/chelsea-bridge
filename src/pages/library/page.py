@@ -37,8 +37,21 @@ class LibraryPage(Adw.Bin):
 
         self.stremio.bind_property("signed-in", self.sign_in_button, "visible",
                                        GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.INVERT_BOOLEAN)
-        self.stremio.connect("notify::library-revision", lambda *args: self.on_library_changed())
-        self.on_library_changed()
+        self._dirty = True
+        self.stremio.connect("notify::library-revision", lambda *args: self.on_library_revision())
+        self.connect("map", self.on_map)
+
+    def on_library_revision(self):
+        if self.get_mapped():
+            self._dirty = False
+            self.on_library_changed()
+        else:
+            self._dirty = True
+
+    def on_map(self, widget):
+        if self._dirty:
+            self._dirty = False
+            self.on_library_changed()
 
     def on_library_changed(self):
         types = [""]
