@@ -94,12 +94,25 @@ class ThumbPreview(Gtk.GLArea):
     def load(self, url: str, headers: dict | None = None):
         if self.player is None:
             return
-        if headers:
-            self.player["http-header-fields"] = [f"{key}: {value}" for key, value in headers.items()]
+        self.time = None
+        self.seeking = False
+        self.player["http-header-fields"] = (
+            [f"{key}: {value}" for key, value in headers.items()] if headers else []
+        )
         try:
             self.player.loadfile(url, "replace")
         except Exception as error:
             print(f"thumbnails: could not open {url}: {error}")
+
+    def stop(self):
+        self.time = None
+        self.seeking = False
+        if self.player is None:
+            return
+        try:
+            self.player.command_async("stop")
+        except Exception:
+            pass
 
     def seek(self, time: float):
         self.time = time

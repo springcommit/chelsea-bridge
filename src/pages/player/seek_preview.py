@@ -2,7 +2,6 @@ from gi.repository import GLib, Gtk
 
 from ...core.formats import duration_text
 from .thumbnail import ThumbPreview
-from .video import hwdec_option
 
 THUMB_WIDTH = 200
 THUMB_SIZE = 168
@@ -24,6 +23,9 @@ class SeekPreviewController:
 
         self.thumb = None
         self.thumb_loaded = True
+        self._pending_url = ""
+        self._pending_headers = None
+        self._thumb_dirty = False
         self.thumb_timer_source = 0
         self.thumb_width = THUMB_WIDTH
         self.hover_time = 0.0
@@ -65,7 +67,12 @@ class SeekPreviewController:
 
     def reset_for_stream(self):
         self.cancel_timer()
+        self._pending_url = ""
+        self._pending_headers = None
+        self._thumb_dirty = False
         self.thumb_loaded = False
+        if self.thumb is not None:
+            self.thumb.stop()
 
     def cancel_timer(self):
         if self.thumb_timer_source:
@@ -77,7 +84,15 @@ class SeekPreviewController:
             return
         self.thumb_loaded = True
         self.cancel_timer()
-        self.thumb_timer_source = GLib.timeout_add(500, self._setup_thumbnails, url, headers)
+        self._pending_url = url or ""
+        self._pending_headers = headers
+        self._thumb_dirty = bool(self._pending_url)
+
+    def ensure_thumbnails(self):
+        if not self._thumb_dirty or self.closed or not self._pending_url:
+            return
+        self._thumb_dirty = False
+        self._setup_thumbnails(self._pending_url, self._pending_headers)
 
     def _setup_thumbnails(self, url: str, headers: dict | None):
         self.thumb_timer_source = 0
@@ -95,8 +110,7 @@ class SeekPreviewController:
             thumb_height = THUMB_SIZE
             thumb_width = int(width / height * thumb_height)
         if self.thumb is None:
-            hwdec = hwdec_option(self.hwdec_enabled())
-            self.thumb = ThumbPreview(hwdec)
+            self.thumb = ThumbPreview("no")
             self.thumb_frame.set_child(self.thumb)
             self.thumb.realize()
         self.thumb_width = thumb_width
@@ -140,6 +154,7 @@ class SeekPreviewController:
         self.label_revealer.set_reveal_child(True)
         label_width = self.label_revealer.get_preferred_size()[1].width
         self.move_tooltip(self.label_revealer, self.label_layer, x, label_width)
+        self.ensure_thumbnails()
         if self.thumb is not None:
             self.thumb_revealer.set_reveal_child(True)
             self.move_tooltip(self.thumb_revealer, self.thumb_layer, x, self.thumb_width + 12)
