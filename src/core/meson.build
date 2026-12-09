@@ -4,6 +4,7 @@ core_sources = [
   'constants.py',
   'formats.py',
   'gpu.py',
+  'http.py',
   'languages.py',
   'media_paths.py',
   'profiles.py',
