@@ -1,0 +1,15 @@
+{
+  "scripts": [
+    {
+      "id": "052066b9-0221-4676-8032-a02a54ba835d",
+      "name": "Update Build",
+      "kind": "shell",
+      "execute_mode": "script_text",
+      "command": "meson setup _build\nmeson compile -C _build\nmeson install -C _build\nchelsea",
+      "allow_multiple_instances": false,
+      "store_as_project_file": true,
+      "activate_terminal": true
+    }
+  ],
+  "selected_id": "052066b9-0221-4676-8032-a02a54ba835d"
+}
