@@ -21,6 +21,7 @@ template $ChelseaStashPage : Adw.Bin {
         Gtk.SearchEntry search_entry {
           hexpand: true;
           placeholder-text: _("Search your downloads");
+          search-delay: 300;
           search-changed => $on_search_changed();
         }
 
