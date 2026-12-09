@@ -140,6 +140,12 @@ class ChelseaApplication(Adw.Application):
         except Exception as error:
             print(f'[chelsea] starting jellyfin failed: {error}')
 
+    async def start_jellyfin_if_needed(self) -> None:
+        if self.jellyfin.serverRunning:
+            return
+        if await asyncio.to_thread(has_videos, self.downloads.folder()):
+            await self.start_jellyfin()
+
     def on_download_finished(self, downloads, item) -> None:
         self.jellyfin.runInBackground(self.jellyfin.add_downloads(self.downloads.folder()))
 
@@ -147,8 +153,8 @@ class ChelseaApplication(Adw.Application):
         folder = self.downloads.folder()
         if self.jellyfin.serverRunning:
             self.jellyfin.runInBackground(self.jellyfin.add_libraries(folder))
-        elif has_videos(folder):
-            asyncio.create_task(self.start_jellyfin())
+        else:
+            asyncio.create_task(self.start_jellyfin_if_needed())
 
     def on_realtime_monitor_changed(self, settings, key) -> None:
         if self.jellyfin.serverRunning:
@@ -158,8 +164,7 @@ class ChelseaApplication(Adw.Application):
         if self.window is not None:
             self.window.present()
             return
-        if has_videos(self.downloads.folder()):
-            asyncio.create_task(self.start_jellyfin())
+        asyncio.create_task(self.start_jellyfin_if_needed())
         window = self.open_window()
         if not self.settings.get_boolean('welcome-shown'):
             window.show_profiles()
@@ -226,6 +231,7 @@ class ChelseaApplication(Adw.Application):
         self.media.close()
         self.images.close()
         self.downloads.close()
+        self.playback_memory.flush()
         close_shared_client()
         self.jellyfin.terminate_instance()
         self.engine.stop()
