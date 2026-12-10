@@ -22,8 +22,9 @@ IMAGE_RETRIES = 1
 IMAGE_TTL = 30 * 24 * 60 * 60
 CACHE_SIZE_LIMIT = 500 * 1024 * 1024
 TEXTURE_CACHE_BYTES = 128 * 1024 * 1024
-APPLY_BATCH_SIZE = 6
-APPLY_INTERVAL_MS = 16
+APPLY_BATCH_SIZE = 4
+APPLY_INTERVAL_MS = 20
+FAILED_URL_LIMIT = 1000
 
 
 class Images:
@@ -56,21 +57,37 @@ class Images:
         self.textures = OrderedDict()
         self.texture_bytes = 0
         self.users = {}
+        self._failed_urls = set()
         self._apply_queue = OrderedDict()
         self._apply_source = 0
         self._apply_budget = APPLY_BATCH_SIZE
+        self._scroll_paused = False
         self._closed = False
 
     def close(self):
         self._closed = True
+        self._scroll_paused = False
         if self._apply_source:
             GLib.source_remove(self._apply_source)
             self._apply_source = 0
         self._apply_queue.clear()
+        self._failed_urls.clear()
         close_client(self.http)
         close_client(self.priority_http)
         self.decoder.shutdown(wait=False, cancel_futures=True)
         self.cache.close()
+
+    def set_scroll_paused(self, paused: bool):
+        if self._scroll_paused == paused:
+            return
+        self._scroll_paused = paused
+        if paused:
+            if self._apply_source:
+                GLib.source_remove(self._apply_source)
+                self._apply_source = 0
+        elif self._apply_queue and not self._apply_source and not self._closed:
+            self._apply_budget = APPLY_BATCH_SIZE
+            self._apply_source = GLib.timeout_add(APPLY_INTERVAL_MS, self._flush_apply_queue)
 
     def shared(self, key, factory):
         return shared_task(self.pending, key, factory)
@@ -78,7 +95,14 @@ class Images:
     async def _fetch_bytes(self, url: str, priority: bool = False) -> bytes:
         client = self.priority_http if priority else self.http
         response = await client.get(url)
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            if 400 <= error.response.status_code < 500:
+                if len(self._failed_urls) >= FAILED_URL_LIMIT:
+                    self._failed_urls.clear()
+                self._failed_urls.add(url)
+            raise
         return response.content
 
     def _try_cache_decode(self, url: str, max_width: int, max_height: int):
@@ -192,6 +216,9 @@ class Images:
     def _enqueue_apply(self, item: GObject.Object, target: str, texture: Gdk.Paintable):
         if self._closed:
             return
+        if self._scroll_paused:
+            self._apply_queue[(item, target)] = texture
+            return
         if self._apply_budget > 0 and not self._apply_queue:
             self._apply_budget -= 1
             item.set_property(target, texture)
@@ -201,6 +228,9 @@ class Images:
             self._apply_source = GLib.timeout_add(APPLY_INTERVAL_MS, self._flush_apply_queue)
 
     def _flush_apply_queue(self):
+        if self._scroll_paused or self._closed:
+            self._apply_source = 0
+            return GLib.SOURCE_REMOVE
         applied = 0
         while self._apply_queue and applied < APPLY_BATCH_SIZE:
             (item, target), texture = self._apply_queue.popitem(last=False)
@@ -225,13 +255,16 @@ class Images:
                 self._enqueue_apply(item, target, texture)
         except asyncio.CancelledError:
             raise
+        except httpx.HTTPStatusError as error:
+            if not (400 <= error.response.status_code < 500):
+                print(f"image failed: {url}: {error}")
         except Exception as error:
             print(f"image failed: {url}: {error}")
 
     def load(self, item: GObject.Object, url_property: str = "poster", target: str = "paintable",
              priority: bool = False, max_width: int = 0, max_height: int = 0):
         url = item.get_property(url_property)
-        if not url or item.get_property(target) is not None:
+        if not url or url in self._failed_urls or item.get_property(target) is not None:
             return None
         cached = self.cachedTexture(url, max_width, max_height)
         if cached is not None:
