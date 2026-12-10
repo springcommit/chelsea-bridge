@@ -13,6 +13,8 @@ CAROUSEL_SIZE = 6
 CAROUSEL_INTERVAL_S = 8
 CAROUSEL_HEIGHT = 320
 ROW_LIMIT = 20
+INITIAL_ROWS = 4
+PREFETCH_MARGIN_PX = 600
 
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/home/page.ui')
@@ -20,6 +22,7 @@ class HomePage(Adw.Bin):
     __gtype_name__ = "ChelseaHomePage"
 
     stack = Gtk.Template.Child()
+    scroller = Gtk.Template.Child()
     rows_box = Gtk.Template.Child()
     carousel_revealer = Gtk.Template.Child()
     carousel = Gtk.Template.Child()
@@ -42,6 +45,9 @@ class HomePage(Adw.Bin):
         self.connect("map", self.on_map)
         self.connect("unmap", self.on_unmap)
         self.connect("unrealize", self.on_unmap)
+        vadj = self.scroller.get_vadjustment()
+        vadj.connect("value-changed", lambda *args: self.load_visible_rows())
+        vadj.connect("notify::page-size", lambda *args: self.load_visible_rows())
 
         for source in self.media.sources:
             source.connect("notify::ready", lambda *args: self.reload())
@@ -70,6 +76,7 @@ class HomePage(Adw.Bin):
     def on_map(self, *args):
         if not self.carousel_source:
             self.carousel_source = GLib.timeout_add_seconds(CAROUSEL_INTERVAL_S, self.advance_carousel)
+        GLib.idle_add(self._schedule_visible_rows)
 
     def on_unmap(self, *args):
         if self.carousel_source:
@@ -123,9 +130,39 @@ class HomePage(Adw.Bin):
         row.catalog = catalog
         row.integration = integration
         row.task = None
+        row.requested = False
+        row.loaded = False
         row.set_loading()
         row.connect("see-all", self.on_see_all)
         return row
+
+    def _start_row_load(self, row):
+        if row.requested or row.task is not None:
+            return
+        row.requested = True
+        row.task = asyncio.create_task(self.load_row(row))
+
+    def _schedule_visible_rows(self):
+        self.load_visible_rows()
+        return GLib.SOURCE_REMOVE
+
+    def load_visible_rows(self):
+        if not self.rows or not self.get_mapped():
+            return
+        vadj = self.scroller.get_vadjustment()
+        page_size = vadj.get_page_size()
+        if page_size <= 0:
+            return
+        cutoff = vadj.get_value() + page_size + PREFETCH_MARGIN_PX
+        for index, row in enumerate(self.rows):
+            if row.requested or row.loaded:
+                continue
+            ok, bounds = row.compute_bounds(self.rows_box)
+            if ok:
+                if bounds.get_y() <= cutoff:
+                    self._start_row_load(row)
+            elif index < INITIAL_ROWS:
+                self._start_row_load(row)
 
     def reload(self):
         self.update_continue()
@@ -141,7 +178,6 @@ class HomePage(Adw.Bin):
             row = existing.pop(catalog.key, None)
             if row is None:
                 row = self.make_row(catalog)
-                row.task = asyncio.create_task(self.load_row(row))
             row.catalog = catalog
             rows.append(row)
         for row in existing.values():
@@ -158,19 +194,25 @@ class HomePage(Adw.Bin):
             previous = row
         self.rows = rows
 
+        for index, row in enumerate(rows):
+            if not row.requested and (index < INITIAL_ROWS or row.catalog.key == featured_key):
+                self._start_row_load(row)
+
         if featured_key != self.featured_key:
             self.featured_key = featured_key
             row = next((row for row in rows if row.catalog.key == featured_key), None)
-            if row is None or row.task is None:
+            if row is None or (row.loaded and row.task is None):
                 self.sync_carousel(list(row.store) if row is not None else [])
         self.update_page()
+        GLib.idle_add(self._schedule_visible_rows)
 
     def on_source_catalogs_changed(self, source):
         self.reload()
         if source is self.media.primary:
             return
         for row in self.rows:
-            if row.integration is source and row.task is None:
+            if row.integration is source and row.task is None and (row.requested or row.loaded):
+                row.requested = True
                 row.task = asyncio.create_task(self.load_row(row))
 
     async def load_row(self, row):
@@ -181,10 +223,13 @@ class HomePage(Adw.Bin):
             raise
         except Exception as error:
             row.task = None
+            row.loaded = True
             row.set_error(_("Could not load this catalog"))
             print(f"catalog {row.catalog.key} failed: {error}")
+            GLib.idle_add(self._schedule_visible_rows)
             return
         row.task = None
+        row.loaded = True
         self.waiting_rows.append((row, metas))
         if len(self.waiting_rows) == 1:
             GLib.idle_add(self.show_next_row)
@@ -197,7 +242,10 @@ class HomePage(Adw.Bin):
             row.set_items(metas[:ROW_LIMIT])
             if row.catalog.key == self.featured_key:
                 self.sync_carousel(metas)
-        return GLib.SOURCE_CONTINUE if self.waiting_rows else GLib.SOURCE_REMOVE
+        if self.waiting_rows:
+            return GLib.SOURCE_CONTINUE
+        self.load_visible_rows()
+        return GLib.SOURCE_REMOVE
 
     def on_see_all(self, row):
         Gio.Application.get_default().activate_action("show_catalog", GLib.Variant("s", row.catalog.key))
