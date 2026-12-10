@@ -16,10 +16,11 @@ CAROUSEL_HEIGHT = 320
 ROW_LIMIT = 20
 INITIAL_ROWS = 4
 PREFETCH_MARGIN_PX = 600
+CULL_MARGIN_PX = 1000
 FAST_SCROLL_PX_PER_S = 1200.0
-SCROLL_SCAN_MS = 80
+SCROLL_SCAN_MS = 100
 SCROLL_SETTLE_MS = 120
-ROW_SHOW_INTERVAL_MS = 16
+ROW_SHOW_INTERVAL_MS = 32
 
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/pages/home/page.ui')
@@ -36,6 +37,7 @@ class HomePage(Adw.Bin):
         super().__init__(**kwargs)
         app = Gio.Application.get_default()
         self.media = app.media
+        self.images = app.images
         self.continue_row = Row(_("Continue Watching"), get_meta=lambda item: item.meta,
                                 item_type=models.LibraryItem)
         self.next_up_row = Row(_("Next Up"), get_meta=lambda item: item.meta, item_type=models.LibraryItem)
@@ -46,6 +48,7 @@ class HomePage(Adw.Bin):
         self.waiting_rows = []
         self.limiter = asyncio.Semaphore(MAX_CONCURRENT)
         self.carousel_source = 0
+        self._scrolling = False
         self._fast_scrolling = False
         self._last_scroll_value = 0.0
         self._last_scroll_time = 0.0
@@ -104,7 +107,10 @@ class HomePage(Adw.Bin):
             if source:
                 GLib.source_remove(source)
                 setattr(self, attr, 0)
+        self._scrolling = False
         self._fast_scrolling = False
+        if hasattr(self.images, "set_scroll_paused"):
+            self.images.set_scroll_paused(False)
 
     def advance_carousel(self):
         pages = self.carousel.get_n_pages()
@@ -170,26 +176,68 @@ class HomePage(Adw.Bin):
 
     def _queue_visible_rows(self):
         if not self._visible_rows_source:
-            self._visible_rows_source = GLib.idle_add(self._schedule_visible_rows)
+            self._visible_rows_source = GLib.timeout_add(0, self._schedule_visible_rows)
 
     def _schedule_visible_rows(self):
         self._visible_rows_source = 0
+        self._update_culling()
         self.load_visible_rows()
         return GLib.SOURCE_REMOVE
+
+    def _update_culling(self):
+        if not self.get_mapped():
+            return
+        vadj = self.scroller.get_vadjustment()
+        page_size = vadj.get_page_size()
+        all_rows = [self.continue_row, self.next_up_row, *self.rows]
+        if page_size <= 0:
+            for row in all_rows:
+                if not row.get_child_visible():
+                    row.set_child_visible(True)
+            return
+        view_top = vadj.get_value()
+        view_bottom = view_top + page_size
+        cull_top = view_top - CULL_MARGIN_PX
+        cull_bottom = view_bottom + CULL_MARGIN_PX
+        root = self.get_root()
+        focus = root.get_focus() if root is not None else None
+        for row in all_rows:
+            if not row.get_visible():
+                continue
+            ok, bounds = row.compute_bounds(self.rows_box)
+            if not ok:
+                should_show = True
+            else:
+                row_top = bounds.get_y()
+                row_bottom = row_top + bounds.get_height()
+                should_show = row_bottom >= cull_top and row_top <= cull_bottom
+                if not should_show and focus is not None and (focus is row or focus.is_ancestor(row)):
+                    should_show = True
+            if row.get_child_visible() != should_show:
+                row.set_child_visible(should_show)
 
     def _on_scroll_changed(self, vadj):
         now = time.monotonic()
         value = vadj.get_value()
+        if self._last_scroll_time > 0.0 and abs(value - self._last_scroll_value) < 0.5:
+            return
         dt = now - self._last_scroll_time
         if self._last_scroll_time > 0.0 and dt > 0.001:
             velocity = abs(value - self._last_scroll_value) / dt
-            if velocity >= FAST_SCROLL_PX_PER_S:
-                self._fast_scrolling = True
-                if self._scroll_settle_source:
-                    GLib.source_remove(self._scroll_settle_source)
-                self._scroll_settle_source = GLib.timeout_add(SCROLL_SETTLE_MS, self._on_scroll_settled)
+            self._fast_scrolling = velocity >= FAST_SCROLL_PX_PER_S
+        else:
+            self._fast_scrolling = False
         self._last_scroll_value = value
         self._last_scroll_time = now
+
+        self._scrolling = True
+        if hasattr(self.images, "set_scroll_paused"):
+            self.images.set_scroll_paused(True)
+        if self._scroll_settle_source:
+            GLib.source_remove(self._scroll_settle_source)
+        self._scroll_settle_source = GLib.timeout_add(SCROLL_SETTLE_MS, self._on_scroll_settled)
+
+        self._update_culling()
         if not self._fast_scrolling and not self._scroll_scan_source:
             self._scroll_scan_source = GLib.timeout_add(SCROLL_SCAN_MS, self._on_scroll_scan)
 
@@ -201,7 +249,11 @@ class HomePage(Adw.Bin):
 
     def _on_scroll_settled(self):
         self._scroll_settle_source = 0
+        self._scrolling = False
         self._fast_scrolling = False
+        if hasattr(self.images, "set_scroll_paused"):
+            self.images.set_scroll_paused(False)
+        self._update_culling()
         self.load_visible_rows()
         if self.waiting_rows:
             self._schedule_show_next_row()
@@ -274,7 +326,7 @@ class HomePage(Adw.Bin):
             self.featured_key = featured_key
             row = next((row for row in rows if row.catalog.key == featured_key), None)
             if row is None or (row.loaded and row.task is None):
-                self.sync_carousel(list(row.store) if row is not None else [])
+                self.sync_carousel(list(row.items) if row is not None else [])
         self.update_page()
         self._queue_visible_rows()
 
@@ -314,16 +366,14 @@ class HomePage(Adw.Bin):
         return abs((bounds.get_y() + bounds.get_height() * 0.5) - view_center)
 
     def _schedule_show_next_row(self, delayed: bool = False):
-        if not self.waiting_rows or self._show_row_source or self._fast_scrolling or not self.get_mapped():
+        if not self.waiting_rows or self._show_row_source or self._scrolling or not self.get_mapped():
             return
-        if delayed:
-            self._show_row_source = GLib.timeout_add(ROW_SHOW_INTERVAL_MS, self.show_next_row)
-        else:
-            self._show_row_source = GLib.idle_add(self.show_next_row)
+        delay = ROW_SHOW_INTERVAL_MS if delayed else 0
+        self._show_row_source = GLib.timeout_add(delay, self.show_next_row)
 
     def show_next_row(self):
         self._show_row_source = 0
-        if not self.waiting_rows or self._fast_scrolling or not self.get_mapped():
+        if not self.waiting_rows or self._scrolling or not self.get_mapped():
             return GLib.SOURCE_REMOVE
         if len(self.waiting_rows) > 1:
             pick = min(
@@ -340,6 +390,7 @@ class HomePage(Adw.Bin):
         if self.waiting_rows:
             self._schedule_show_next_row(delayed=True)
         else:
+            self._update_culling()
             self.load_visible_rows()
         return GLib.SOURCE_REMOVE
 
