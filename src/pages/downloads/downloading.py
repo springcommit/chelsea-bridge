@@ -60,7 +60,7 @@ class DownloadingPage(Adw.Bin):
     def on_bind(self, factory, list_item):
         row = list_item.get_child()
         row.model = list_item.get_item()
-        row.task = self.images.startThumbnail(row.model, "poster")
+        row.task = self.images.startThumbnail(row.model, "poster", max_width=128, max_height=192)
 
     @Gtk.Template.Callback()
     def on_unbind(self, factory, list_item):

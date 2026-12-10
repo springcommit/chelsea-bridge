@@ -246,7 +246,7 @@ class PlayerPage(Adw.NavigationPage):
             on_set_targetable=self.set_can_target,
         )
 
-        self.logo_task = app.images.startThumbnail(meta, "logo", "logo_paintable")
+        self.logo_task = app.images.startThumbnail(meta, "logo", "logo_paintable", max_width=960, max_height=280)
         meta.bind_property("logo-paintable", self.opening_logo, "paintable",
                            GObject.BindingFlags.SYNC_CREATE)
         meta.bind_property("logo-paintable", self.pause_logo, "paintable",

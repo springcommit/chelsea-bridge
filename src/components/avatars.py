@@ -16,7 +16,9 @@ def load_avatar(avatar, url: str):
 
     async def load():
         try:
-            avatar.set_custom_image(await Gio.Application.get_default().images.getPaintable(url))
+            avatar.set_custom_image(
+                await Gio.Application.get_default().images.getPaintable(url, max_width=128, max_height=128)
+            )
         except Exception as error:
             print(f"avatar {url}: {error}")
 

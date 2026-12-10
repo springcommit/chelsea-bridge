@@ -65,7 +65,7 @@ class UpNext(Gtk.Box):
         self.video = video
         self.code_label.set_label(_("Up Next · {}").format(episode_code(video)).upper())
         self.title_label.set_label(video.title or episode_code(video))
-        self.image_task = self.images.startThumbnail(video, "thumbnail", "paintable")
+        self.image_task = self.images.startThumbnail(video, "thumbnail", "paintable", max_height=180)
         self.thumbnail.set_paintable(video.paintable)
         self.thumbnail_handler = video.connect(
             "notify::paintable", lambda video, pspec: self.thumbnail.set_paintable(video.paintable))
