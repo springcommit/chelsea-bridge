@@ -15,13 +15,19 @@ template $ChelseaCard : Gtk.Box {
     obey-child: false;
 
     child: Gtk.Overlay {
-      child: Gtk.Stack {
-        styles [
-          "rounded",
-          "poster"
-        ]
+      styles [
+        "rounded",
+        "poster"
+      ]
 
-        overflow: hidden;
+      overflow: hidden;
+
+      child: Adw.Bin {
+        width-request: bind template.poster-width;
+      };
+
+      [overlay]
+      Gtk.Stack {
         transition-type: crossfade;
         visible-child-name: bind $image_page(template.model as <$ChelseaMeta>.paintable) as <string>;
 
@@ -36,10 +42,10 @@ template $ChelseaCard : Gtk.Box {
           child: Gtk.Picture {
             paintable: bind template.model as <$ChelseaMeta>.paintable;
             content-fit: cover;
-            width-request: bind template.poster-width;
+            can-shrink: true;
           };
         }
-      };
+      }
 
       [overlay]
       Gtk.ProgressBar {
