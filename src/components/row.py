@@ -3,6 +3,11 @@ from gi.repository import Gio, GObject, Gtk
 from ..integrations import models
 from .cards import open_meta, card_factory, same
 
+INITIAL_CARDS = 8
+CARD_CHUNK = 6
+APPROX_CARD_WIDTH = 190
+HSCROLL_PREFETCH_PX = 600
+
 
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/components/row.ui')
 class Row(Gtk.Box):
@@ -12,6 +17,7 @@ class Row(Gtk.Box):
     show_all = GObject.Property(type=bool, default=False)
 
     stack = Gtk.Template.Child()
+    scroller = Gtk.Template.Child()
     list = Gtk.Template.Child()
     empty_label = Gtk.Template.Child()
 
@@ -22,10 +28,41 @@ class Row(Gtk.Box):
     def __init__(self, title: str = "", get_meta=same, item_type=models.Meta, **kwargs):
         super().__init__(title=title, **kwargs)
         self.get_meta = get_meta
+        self._all_items = []
         self.store = Gio.ListStore(item_type=item_type)
         self.list.set_model(Gtk.NoSelection(model=self.store))
         self.list.set_factory(card_factory(get_meta))
         self.task = None
+        hadj = self.scroller.get_hadjustment()
+        hadj.connect("value-changed", lambda *args: self._maybe_load_more())
+        hadj.connect("notify::page-size", lambda *args: self._maybe_load_more())
+        self.connect("map", lambda *args: self._maybe_load_more())
+
+    @property
+    def items(self) -> list:
+        return self._all_items
+
+    def _target_visible_cards(self) -> int:
+        width = max(self.get_width(), int(self.scroller.get_hadjustment().get_page_size()))
+        if width <= 0:
+            return INITIAL_CARDS
+        return max(INITIAL_CARDS, (width // APPROX_CARD_WIDTH) + 2)
+
+    def _maybe_load_more(self):
+        loaded = self.store.get_n_items()
+        total = len(self._all_items)
+        if loaded >= total:
+            return
+        hadj = self.scroller.get_hadjustment()
+        page_size = hadj.get_page_size()
+        needed = self._target_visible_cards()
+        if page_size > 0 and (hadj.get_value() > 0 or hadj.get_upper() <= page_size):
+            if hadj.get_value() + page_size + HSCROLL_PREFETCH_PX >= hadj.get_upper():
+                needed = max(needed, loaded + CARD_CHUNK)
+        if needed <= loaded:
+            return
+        end = min(total, needed)
+        self.store.splice(loaded, 0, self._all_items[loaded:end])
 
     def set_placeholder(self):
         self.stack.set_visible_child_name("placeholder")
@@ -34,10 +71,12 @@ class Row(Gtk.Box):
         self.stack.set_visible_child_name("loading")
 
     def set_items(self, items: list):
-        if len(items) != self.store.get_n_items() or any(
-            existing != item for existing, item in zip(self.store, items)
+        if len(items) != len(self._all_items) or any(
+            existing != item for existing, item in zip(self._all_items, items)
         ):
-            self.store.splice(0, self.store.get_n_items(), items)
+            self._all_items = list(items)
+            initial = min(len(self._all_items), self._target_visible_cards())
+            self.store.splice(0, self.store.get_n_items(), self._all_items[:initial])
         self.stack.set_visible_child_name("items" if items else "empty")
         self.set_visible(bool(items))
 
