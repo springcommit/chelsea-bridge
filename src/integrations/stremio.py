@@ -243,6 +243,8 @@ class Stremio(Integration):
     async def fetchJson(self, url: str, timeout: float = ADDON_TIMEOUT) -> dict:
         response = await self.http.get(url, timeout=timeout)
         response.raise_for_status()
+        if len(response.content) > 65536:
+            return await asyncio.to_thread(response.json)
         return response.json()
 
 
