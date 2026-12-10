@@ -24,7 +24,7 @@ def card_factory(get_meta=same, poster_width: int = 185) -> Gtk.SignalListItemFa
         card = list_item.get_child()
         meta = get_meta(list_item.get_item())
         card.model = meta
-        card.task = images.startThumbnail(meta) if meta is not None else None
+        card.task = images.startThumbnail(meta, max_width=poster_width * 2) if meta is not None else None
 
     def on_unbind(factory, list_item):
         card = list_item.get_child()
