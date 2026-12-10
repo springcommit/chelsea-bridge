@@ -66,15 +66,32 @@ class Images:
     def shared(self, key, factory):
         return shared_task(self.pending, key, factory)
 
-    async def loadBytes(self, url: str, priority: bool = False) -> bytes:
-        data = await asyncio.to_thread(self.cache.get, url)
-        if data is None:
-            client = self.priority_http if priority else self.http
-            response = await client.get(url)
-            response.raise_for_status()
-            data = response.content
-            await asyncio.to_thread(self.cache.set, url, data, expire=IMAGE_TTL)
-        return data
+    async def _fetch_bytes(self, url: str, priority: bool = False) -> bytes:
+        client = self.priority_http if priority else self.http
+        response = await client.get(url)
+        response.raise_for_status()
+        return response.content
+
+    def _try_cache_decode(self, url: str, max_width: int, max_height: int):
+        if self._closed:
+            return None
+        try:
+            raw = self.cache.get(url)
+        except Exception:
+            return None
+        if raw is None:
+            return None
+        return self.decode(raw, max_width, max_height)
+
+    def _decode_and_store(self, url: str, raw: bytes, max_width: int, max_height: int):
+        result = self.decode(raw, max_width, max_height)
+        if not self._closed:
+            try:
+                self.cache.set(url, raw, expire=IMAGE_TTL)
+            except Exception:
+                if not self._closed:
+                    raise
+        return result
 
     @staticmethod
     def decode(raw: bytes, max_width: int = 0, max_height: int = 0) -> tuple[Gdk.Paintable, int]:
@@ -131,9 +148,16 @@ class Images:
 
     async def _decodePaintable(self, url: str, priority: bool = False,
                                max_width: int = 0, max_height: int = 0) -> Gdk.Paintable:
-        raw = await self.shared(('bytes', url), lambda: self.loadBytes(url, priority))
         loop = asyncio.get_running_loop()
-        texture, n_bytes = await loop.run_in_executor(self.decoder, self.decode, raw, max_width, max_height)
+        result = await loop.run_in_executor(
+            self.decoder, self._try_cache_decode, url, max_width, max_height,
+        )
+        if result is None:
+            raw = await self.shared(('bytes', url), lambda: self._fetch_bytes(url, priority))
+            result = await loop.run_in_executor(
+                self.decoder, self._decode_and_store, url, raw, max_width, max_height,
+            )
+        texture, n_bytes = result
         self._store_texture((url, max_width, max_height), texture, n_bytes)
         return texture
 
