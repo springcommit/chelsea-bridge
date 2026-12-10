@@ -54,6 +54,7 @@ class HomePage(Adw.Bin):
             source.connect("notify::library-revision", lambda *args: self.update_continue())
             source.connect("notify::catalog-revision",
                            lambda src, *args: self.on_source_catalogs_changed(src))
+            source.connect("catalog-updated", self.on_catalog_updated)
         self.reload()
 
     def update_continue(self):
@@ -130,6 +131,7 @@ class HomePage(Adw.Bin):
         row.catalog = catalog
         row.integration = integration
         row.task = None
+        row.revalidate_task = None
         row.requested = False
         row.loaded = False
         row.set_loading()
@@ -183,6 +185,8 @@ class HomePage(Adw.Bin):
         for row in existing.values():
             if row.task is not None:
                 row.task.cancel()
+            if row.revalidate_task is not None:
+                row.revalidate_task.cancel()
             self.rows_box.remove(row)
 
         previous = self.next_up_row
@@ -214,6 +218,42 @@ class HomePage(Adw.Bin):
             if row.integration is source and row.task is None and (row.requested or row.loaded):
                 row.requested = True
                 row.task = asyncio.create_task(self.load_row(row))
+
+    def on_catalog_updated(self, source, key: str):
+        row = next(
+            (item for item in self.rows if item.integration is source and item.catalog.key == key),
+            None,
+        )
+        if row is None:
+            return
+        if row.revalidate_task is not None and not row.revalidate_task.done():
+            row.revalidate_task.cancel()
+        row.revalidate_task = asyncio.create_task(self._refresh_revalidated_row(row))
+
+    async def _refresh_revalidated_row(self, row):
+        try:
+            metas = await row.integration.getCatalog(row.catalog)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            print(f"catalog {row.catalog.key} revalidation failed: {error}")
+            return
+        finally:
+            if row.revalidate_task is asyncio.current_task():
+                row.revalidate_task = None
+        if row not in self.rows:
+            return
+        self.waiting_rows = [(waiting, items) for waiting, items in self.waiting_rows if waiting is not row]
+        row.loaded = True
+        row.set_items(metas[:ROW_LIMIT])
+        if row.catalog.key == self.featured_key:
+            new_featured = [meta for meta in metas if meta.description][:CAROUSEL_SIZE]
+            current_ids = [
+                self.carousel.get_nth_page(i).model.id
+                for i in range(self.carousel.get_n_pages())
+            ]
+            if [meta.id for meta in new_featured] != current_ids:
+                self.sync_carousel(metas)
 
     async def load_row(self, row):
         try:
