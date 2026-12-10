@@ -59,27 +59,98 @@ class Images:
     def shared(self, key, factory):
         return shared_task(self.pending, key, factory)
 
-    async def loadBytes(self, url: str, priority: bool = False) -> bytes:
-        data = await asyncio.to_thread(self.cache.get, url)
-        if data is None:
-            client = self.priority_http if priority else self.http
-            response = await client.get(url)
-            response.raise_for_status()
-            data = response.content
-            await asyncio.to_thread(self.cache.set, url, data, expire=IMAGE_TTL)
-        return data
+    async def _fetch_bytes(self, url: str, priority: bool = False) -> bytes:
+        client = self.priority_http if priority else self.http
+        response = await client.get(url)
+        response.raise_for_status()
+        return response.content
+
+    def _try_cache_decode(self, url: str, max_width: int, max_height: int):
+        if self._closed:
+            return None
+        try:
+            raw = self.cache.get(url)
+        except Exception:
+            return None
+        if raw is None:
+            return None
+        return self.decode(raw, max_width, max_height)
+
+    def _decode_and_store(self, url: str, raw: bytes, max_width: int, max_height: int):
+        result = self.decode(raw, max_width, max_height)
+        if not self._closed:
+            try:
+                self.cache.set(url, raw, expire=IMAGE_TTL)
+            except Exception:
+                if not self._closed:
+                    raise
+        return result
 
     @staticmethod
     def decode(raw: bytes) -> Gdk.Paintable:
         return Gdk.Texture.new_from_bytes(GLib.Bytes.new(raw))
 
-    async def _decodePaintable(self, url: str, priority: bool = False) -> Gdk.Paintable:
-        raw = await self.shared(('bytes', url), lambda: self.loadBytes(url, priority))
+            def on_size_prepared(ldr, w, h):
+                if w <= 0 or h <= 0:
+                    return
+                scale = 1.0
+                if max_width > 0 and w > max_width:
+                    scale = min(scale, max_width / w)
+                if max_height > 0 and h > max_height:
+                    scale = min(scale, max_height / h)
+                if scale < 1.0:
+                    ldr.set_size(max(1, round(w * scale)), max(1, round(h * scale)))
+
+            loader.connect("size-prepared", on_size_prepared)
+            closed = False
+            try:
+                loader.write(raw)
+                loader.close()
+                closed = True
+                pixbuf = loader.get_pixbuf()
+                if pixbuf is not None:
+                    pixbuf = pixbuf.apply_embedded_orientation() or pixbuf
+                    fmt = Gdk.MemoryFormat.R8G8B8A8 if pixbuf.get_has_alpha() else Gdk.MemoryFormat.R8G8B8
+                    texture = Gdk.MemoryTexture.new(
+                        pixbuf.get_width(),
+                        pixbuf.get_height(),
+                        fmt,
+                        pixbuf.read_pixel_bytes(),
+                        pixbuf.get_rowstride(),
+                    )
+                    return texture, pixbuf.get_rowstride() * pixbuf.get_height()
+            except GLib.Error:
+                if not closed:
+                    try:
+                        loader.close()
+                    except GLib.Error:
+                        pass
+        texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(raw))
+        return texture, texture.get_width() * texture.get_height() * 4
+
+    def _store_texture(self, key: tuple[str, int, int], texture: Gdk.Paintable, n_bytes: int):
+        existing = self.textures.pop(key, None)
+        if existing is not None:
+            self.texture_bytes -= existing[1]
+        self.textures[key] = (texture, n_bytes)
+        self.texture_bytes += n_bytes
+        while self.texture_bytes > TEXTURE_CACHE_BYTES and len(self.textures) > 1:
+            _, (_, evicted_bytes) = self.textures.popitem(last=False)
+            self.texture_bytes -= evicted_bytes
+
+    async def _decodePaintable(self, url: str, priority: bool = False,
+                               max_width: int = 0, max_height: int = 0) -> Gdk.Paintable:
         loop = asyncio.get_running_loop()
-        texture = await loop.run_in_executor(self.decoder, self.decode, raw)
-        self.textures[url] = texture
-        while len(self.textures) > THUMB_CACHE_ITEMS:
-            self.textures.popitem(last=False)
+        result = await loop.run_in_executor(
+            self.decoder, self._try_cache_decode, url, max_width, max_height,
+        )
+        if result is None:
+            raw = await self.shared(('bytes', url), lambda: self._fetch_bytes(url, priority))
+            result = await loop.run_in_executor(
+                self.decoder, self._decode_and_store, url, raw, max_width, max_height,
+            )
+        texture, n_bytes = result
+        self._store_texture((url, max_width, max_height), texture, n_bytes)
         return texture
 
     async def getPaintable(self, url: str, priority: bool = False) -> Gdk.Paintable:

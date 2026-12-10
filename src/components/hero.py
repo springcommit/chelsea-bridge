@@ -106,8 +106,14 @@ class Hero(Gtk.Overlay):
         previous = self.tasks
         self.tasks = []
         if model is not None:
-            for url_property, target in (("background", "background_paintable"), ("logo", "logo_paintable")):
-                task = self.images.startThumbnail(model, url_property, target, priority=True)
+            for url_property, target, max_width, max_height in (
+                ("background", "background_paintable", 1920, 0),
+                ("logo", "logo_paintable", 600, 200),
+            ):
+                task = self.images.startThumbnail(
+                    model, url_property, target, priority=True,
+                    max_width=max_width, max_height=max_height,
+                )
                 self.tasks.append((model, target, task))
         for prev_model, target, task in previous:
             self.images.stopThumbnail(prev_model, task, target)
