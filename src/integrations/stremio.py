@@ -38,6 +38,7 @@ from .endpoints import (
     parseDeepLink,
 )
 from .integration import Integration, IntegrationError, LoginFailed
+from .startup_cache import StartupCache
 
 API_TIMEOUT = 20
 ADDON_TIMEOUT = 15
@@ -45,6 +46,7 @@ STREAM_TIMEOUT = 25
 META_HEDGE_DELAY = 1.5
 CATALOG_CACHE_TTL = 300
 CATALOG_CACHE_MAX = 64
+SNAPSHOT_DEBOUNCE_S = 0.25
 FETCH_CONNECTIONS = 16
 WATCHED_THRESHOLD = 0.9
 
@@ -144,13 +146,161 @@ class Stremio(Integration):
         self.last_addons = None
         self.last_library = None
         self.catalog_cache = OrderedDict()
+        self.startup_cache = StartupCache()
+        self.stale_catalogs = {}
+        self.snapshot_catalogs = {}
+        self._snapshot_task = None
+        self._snapshot_dirty = False
         self.http = create_async_client(
             headers=HEADERS,
             timeout=httpx.Timeout(API_TIMEOUT, pool=None),
             limits=httpx.Limits(max_connections=FETCH_CONNECTIONS),
         )
 
+    def _profile_id(self) -> str:
+        return self.profile.get("id") or "guest"
+
+    def _cancel_snapshot_task(self):
+        task = self._snapshot_task
+        self._snapshot_task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    def _build_snapshot(self) -> dict:
+        addons = [
+            [transport_url, copy.deepcopy(manifest), copy.deepcopy(flags)]
+            for transport_url, manifest, flags in (self.last_addons or [])
+        ]
+        library = [
+            copy.deepcopy(item.raw)
+            for item in self.library_items.values()
+            if isinstance(item.raw, dict) and item.raw.get("_id")
+        ]
+        now_ts = time.time()
+        catalogs = {
+            key: {
+                "saved_at": float(entry.get("saved_at") or now_ts),
+                "metas": copy.deepcopy(entry.get("metas") or []),
+            }
+            for key, entry in list(self.snapshot_catalogs.items())[:StartupCache.MAX_CATALOGS]
+        }
+        return {
+            "version": StartupCache.SCHEMA_VERSION,
+            "saved_at": now_ts,
+            "addons": addons,
+            "library": library,
+            "catalogs": catalogs,
+        }
+
+    def _schedule_snapshot_save(self):
+        if not self.profile:
+            return
+        self._snapshot_dirty = True
+        if self._snapshot_task is not None and not self._snapshot_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._snapshot_task = loop.create_task(self._flush_snapshot_save())
+
+    async def _flush_snapshot_save(self):
+        try:
+            while self._snapshot_dirty:
+                await asyncio.sleep(SNAPSHOT_DEBOUNCE_S)
+                if not self._snapshot_dirty:
+                    break
+                self._snapshot_dirty = False
+                profile = self.profile
+                if not profile:
+                    break
+                profile_id = self._profile_id()
+                payload = self._build_snapshot()
+                if not payload["addons"]:
+                    continue
+                await asyncio.to_thread(self.startup_cache.save, profile_id, payload)
+                if self.profile is not profile:
+                    break
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            print(f"stremio: failed to save startup cache: {error}")
+        finally:
+            self._snapshot_task = None
+
+    def _hydrate_from_snapshot(self, snapshot: dict) -> bool:
+        if not isinstance(snapshot, dict) or not snapshot:
+            return False
+        raw_addons = snapshot.get("addons") or []
+        entries = []
+        addons = []
+        for entry in raw_addons:
+            if isinstance(entry, (list, tuple)) and len(entry) >= 2:
+                transport_url = entry[0]
+                manifest = entry[1] if isinstance(entry[1], dict) else {}
+                flags = entry[2] if len(entry) >= 3 and isinstance(entry[2], dict) else {}
+            elif isinstance(entry, dict):
+                transport_url = entry.get("transportUrl")
+                manifest = entry.get("manifest") if isinstance(entry.get("manifest"), dict) else {}
+                flags = entry.get("flags") if isinstance(entry.get("flags"), dict) else {}
+            else:
+                continue
+            if not isinstance(transport_url, str) or not transport_url:
+                continue
+            entries.append((transport_url, manifest, flags))
+            if not manifest.get("id"):
+                continue
+            self.manifests[transport_url] = manifest
+            model = self.makeAddon(transport_url, manifest, flags)
+            model.installed = True
+            addons.append(model)
+        if not addons:
+            return False
+
+        raw_library = snapshot.get("library")
+        if isinstance(raw_library, list):
+            valid_raws = [raw for raw in raw_library if isinstance(raw, dict) and raw.get("_id")]
+            self.last_library = _library_fingerprint(valid_raws)
+            items = [self.makeLibraryItem(raw) for raw in valid_raws]
+            self.library_items = {item.id: item for item in items}
+            self.replace(self.library, items)
+            self.library_revision += 1
+
+        self.last_addons = entries
+        self.replace(self.addons, addons)
+        self.addons_revision += 1
+        self.catalog_revision += 1
+
+        raw_catalogs = snapshot.get("catalogs") or {}
+        if isinstance(raw_catalogs, dict):
+            now_ts = time.time()
+            for catalog_key, entry in raw_catalogs.items():
+                if not isinstance(catalog_key, str) or not isinstance(entry, dict):
+                    continue
+                metas = entry.get("metas")
+                if isinstance(metas, list):
+                    clean_metas = [item for item in metas if isinstance(item, dict) and item.get("id")]
+                    if clean_metas:
+                        self.stale_catalogs[catalog_key] = clean_metas
+                        self.snapshot_catalogs[catalog_key] = {
+                            "saved_at": float(entry.get("saved_at") or now_ts),
+                            "metas": clean_metas[:StartupCache.MAX_CATALOG_METAS],
+                        }
+
+        if self.is_account and self.auth_key:
+            self.signed_in = True
+        return True
+
     def close(self):
+        self._cancel_snapshot_task()
+        if self._snapshot_dirty and self.profile:
+            self._snapshot_dirty = False
+            payload = self._build_snapshot()
+            if payload["addons"]:
+                try:
+                    self.startup_cache.save(self._profile_id(), payload)
+                except Exception as error:
+                    print(f"stremio: failed to flush startup cache on close: {error}")
         super().close()
         close_client(self.http)
 
@@ -159,6 +309,10 @@ class Stremio(Integration):
         return set(self.library_items.keys())
 
     def useProfile(self, profile: dict):
+        self._cancel_snapshot_task()
+        self._snapshot_dirty = False
+        self.stale_catalogs.clear()
+        self.snapshot_catalogs.clear()
         self.ready = False
         self.profile = profile
         self.auth_key = ""
@@ -181,12 +335,24 @@ class Stremio(Integration):
         return bool(self.profile and self.profile.get("kind") == "stremio")
 
     async def start(self):
+        profile_id = self._profile_id()
+        profile = self.profile
+        snapshot = await asyncio.to_thread(self.startup_cache.load, profile_id)
+        if self.profile is not profile:
+            return
         if self.is_account:
             email = self.profile["email"]
             self.auth_key = await self.secrets.load(email)
+            if self.profile is not profile:
+                return
             if not self.auth_key:
+                self._cancel_snapshot_task()
+                self._snapshot_dirty = False
+                await asyncio.to_thread(self.startup_cache.clear, profile_id)
                 raise LoginFailed(_("Sign in again to use this profile"))
             self.signed_in = True
+            if self._hydrate_from_snapshot(snapshot):
+                self.ready = True
             user_task = asyncio.create_task(self.getUser())
             refresh_task = asyncio.create_task(self.refresh())
             try:
@@ -195,6 +361,12 @@ class Stremio(Integration):
                 except LoginFailed:
                     refresh_task.cancel()
                     await asyncio.gather(refresh_task, return_exceptions=True)
+                    self._cancel_snapshot_task()
+                    self._snapshot_dirty = False
+                    self.stale_catalogs.clear()
+                    self.snapshot_catalogs.clear()
+                    self.ready = False
+                    await asyncio.to_thread(self.startup_cache.clear, profile_id)
                     raise
                 except Exception as error:
                     print(f"stremio: could not check the login, staying signed in: {error}")
@@ -207,8 +379,14 @@ class Stremio(Integration):
                 await asyncio.gather(user_task, refresh_task, return_exceptions=True)
                 raise
         else:
+            if self._hydrate_from_snapshot(snapshot):
+                self.ready = True
             await self.refresh()
-        self.ready = True
+        if self.profile is not profile:
+            return
+        if not self.ready:
+            self.ready = True
+        self._schedule_snapshot_save()
 
     async def refresh(self):
         await asyncio.gather(self.refreshAddons(), self.refreshLibrary(), return_exceptions=True)
@@ -272,11 +450,17 @@ class Stremio(Integration):
         await self.dropLogin()
 
     async def dropLogin(self):
+        profile_id = self._profile_id()
+        self._cancel_snapshot_task()
+        self._snapshot_dirty = False
+        self.stale_catalogs.clear()
+        self.snapshot_catalogs.clear()
         if self.is_account:
             self.secrets.forget(self.profile["email"])
         self.auth_key = ""
         self.user = {}
         self.signed_in = False
+        await asyncio.to_thread(self.startup_cache.clear, profile_id)
 
 
     def makeMeta(self, item: dict) -> models.Meta:
@@ -408,6 +592,7 @@ class Stremio(Integration):
             return
         self.last_addons = entries
         self.catalog_cache.clear()
+        self.stale_catalogs.clear()
 
         addons = []
         for transport_url, manifest, flags in entries:
@@ -420,6 +605,7 @@ class Stremio(Integration):
         self.replace(self.addons, addons)
         self.addons_revision += 1
         self.catalog_revision += 1
+        self._schedule_snapshot_save()
 
     async def localAddonEntries(self) -> list:
         urls = await asyncio.to_thread(self.readLocalAddons)
@@ -450,10 +636,18 @@ class Stremio(Integration):
             addon.installed = False
         for addon in addons:
             addon.installed = True
+        self.last_addons = [
+            (addon.transport_url, self.manifests[addon.transport_url],
+             {"official": addon.is_official, "protected": addon.is_protected})
+            for addon in addons
+            if addon.transport_url in self.manifests
+        ]
         self.replace(self.addons, addons)
         self.catalog_cache.clear()
+        self.stale_catalogs.clear()
         self.addons_revision += 1
         self.catalog_revision += 1
+        self._schedule_snapshot_save()
 
     async def installAddon(self, transport_url: str) -> models.Addon:
         transport_url = manifestUrl(transport_url)
@@ -534,14 +728,46 @@ class Stremio(Integration):
                 ))
         return catalogs
 
+    def _store_catalog_cache(self, key, metas: list[models.Meta]):
+        self.catalog_cache[key] = (time.monotonic(), metas)
+        self.catalog_cache.move_to_end(key)
+        while len(self.catalog_cache) > CATALOG_CACHE_MAX:
+            self.catalog_cache.popitem(last=False)
+
+    async def _revalidate_catalog(self, catalog: models.Catalog):
+        profile = self.profile
+        try:
+            metas = await self.fetchCatalog(catalog)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            print(f"stremio: background revalidation for {catalog.key} failed: {error}")
+            return
+        if self.profile is not profile:
+            return
+        self._store_catalog_cache(('catalog', catalog.key, 0, ""), metas)
+        self.emit("catalog-updated", catalog.key)
+
     async def fetchCatalog(self, catalog: models.Catalog, **extra) -> list[models.Meta]:
+        profile = self.profile
         url = f"{catalog.base_url}/catalog/{catalog.type}/{quote(catalog.id, safe='')}{extraPath(**extra)}.json"
         result = await self.fetchJson(url)
+        raw_items = [item for item in (result.get("metas") or []) if isinstance(item, dict) and item.get("id")]
         metas = []
-        for item in result.get("metas") or []:
-            if item.get("id"):
-                item.setdefault("type", catalog.type)
-                metas.append(self.makeMeta(item))
+        for item in raw_items:
+            item.setdefault("type", catalog.type)
+            metas.append(self.makeMeta(item))
+        if (
+            self.profile is profile
+            and not extra.get("skip")
+            and not extra.get("genre")
+            and not extra.get("search")
+        ):
+            self.snapshot_catalogs[catalog.key] = {
+                "saved_at": time.time(),
+                "metas": raw_items[:StartupCache.MAX_CATALOG_METAS],
+            }
+            self._schedule_snapshot_save()
         return metas
 
     async def getCatalog(self, catalog: models.Catalog, skip: int = 0, genre: str = "") -> list[models.Meta]:
@@ -556,12 +782,20 @@ class Stremio(Integration):
                 return list(metas)
             self.catalog_cache.pop(key, None)
 
+        if skip == 0 and not genre and catalog.key in self.stale_catalogs:
+            raw_metas = self.stale_catalogs.pop(catalog.key)
+            metas = [
+                self.makeMeta(dict(item, type=item.get("type") or catalog.type))
+                for item in raw_metas
+                if isinstance(item, dict) and item.get("id")
+            ]
+            self._store_catalog_cache(key, metas)
+            self.runInBackground(self._revalidate_catalog(catalog))
+            return list(metas)
+
         async def fetch():
             metas = await self.fetchCatalog(catalog, genre=genre, skip=skip or None)
-            self.catalog_cache[key] = (time.monotonic(), metas)
-            self.catalog_cache.move_to_end(key)
-            while len(self.catalog_cache) > CATALOG_CACHE_MAX:
-                self.catalog_cache.popitem(last=False)
+            self._store_catalog_cache(key, metas)
             return list(metas)
 
         return await self.shared(key, fetch)
@@ -687,6 +921,7 @@ class Stremio(Integration):
         self.library_items = {item.id: item for item in items}
         self.replace(self.library, items)
         self.library_revision += 1
+        self._schedule_snapshot_save()
 
     def localPath(self, name: str) -> Path:
         return profileFolder(self.profile.get("id", "guest")) / name
@@ -736,6 +971,7 @@ class Stremio(Integration):
         else:
             raws = [entry.raw for entry in self.library_items.values()]
             await asyncio.to_thread(self.writeLocalLibrary, raws)
+        self._schedule_snapshot_save()
 
     def libraryItem(self, meta_id: str) -> models.LibraryItem | None:
         return self.library_items.get(meta_id)
