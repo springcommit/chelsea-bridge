@@ -7,12 +7,13 @@ UP_NEXT_LEAD_S = 30
 
 class SkipCoordinator:
 
-    def __init__(self, settings, skip_button, skip_content, up_next, on_seek):
+    def __init__(self, settings, skip_button, skip_content, up_next, on_seek, on_up_next=None):
         self.settings = settings
         self.skip_button = skip_button
         self.skip_content = skip_content
         self.up_next = up_next
         self.on_seek = on_seek
+        self.on_up_next = on_up_next
 
         self.segments = []
         self.has_credits = False
@@ -65,6 +66,8 @@ class SkipCoordinator:
         if self.should_show_up_next(position, duration, segment, next_episode):
             self.up_next_done = True
             self.up_next.start(next_episode)
+            if self.on_up_next is not None:
+                self.on_up_next(next_episode)
         if segment is not None and segment.kind == "credits" and self.up_next.get_visible():
             segment = None
         visible = segment is not None
