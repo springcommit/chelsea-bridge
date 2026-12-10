@@ -22,6 +22,8 @@ IMAGE_RETRIES = 1
 IMAGE_TTL = 30 * 24 * 60 * 60
 CACHE_SIZE_LIMIT = 500 * 1024 * 1024
 TEXTURE_CACHE_BYTES = 128 * 1024 * 1024
+APPLY_BATCH_SIZE = 6
+APPLY_INTERVAL_MS = 16
 
 
 class Images:
@@ -54,10 +56,17 @@ class Images:
         self.textures = OrderedDict()
         self.texture_bytes = 0
         self.users = {}
+        self._apply_queue = OrderedDict()
+        self._apply_source = 0
+        self._apply_budget = APPLY_BATCH_SIZE
         self._closed = False
 
     def close(self):
         self._closed = True
+        if self._apply_source:
+            GLib.source_remove(self._apply_source)
+            self._apply_source = 0
+        self._apply_queue.clear()
         close_client(self.http)
         close_client(self.priority_http)
         self.decoder.shutdown(wait=False, cancel_futures=True)
@@ -118,11 +127,12 @@ class Images:
                 pixbuf = loader.get_pixbuf()
                 if pixbuf is not None:
                     pixbuf = pixbuf.apply_embedded_orientation() or pixbuf
-                    fmt = Gdk.MemoryFormat.R8G8B8A8 if pixbuf.get_has_alpha() else Gdk.MemoryFormat.R8G8B8
+                    if not pixbuf.get_has_alpha():
+                        pixbuf = pixbuf.add_alpha(False, 0, 0, 0)
                     texture = Gdk.MemoryTexture.new(
                         pixbuf.get_width(),
                         pixbuf.get_height(),
-                        fmt,
+                        Gdk.MemoryFormat.R8G8B8A8,
                         pixbuf.read_pixel_bytes(),
                         pixbuf.get_rowstride(),
                     )
@@ -179,13 +189,40 @@ class Images:
             return entry[0]
         return None
 
+    def _enqueue_apply(self, item: GObject.Object, target: str, texture: Gdk.Paintable):
+        if self._closed:
+            return
+        if self._apply_budget > 0 and not self._apply_queue:
+            self._apply_budget -= 1
+            item.set_property(target, texture)
+        else:
+            self._apply_queue[(item, target)] = texture
+        if not self._apply_source:
+            self._apply_source = GLib.timeout_add(APPLY_INTERVAL_MS, self._flush_apply_queue)
+
+    def _flush_apply_queue(self):
+        applied = 0
+        while self._apply_queue and applied < APPLY_BATCH_SIZE:
+            (item, target), texture = self._apply_queue.popitem(last=False)
+            item.set_property(target, texture)
+            applied += 1
+        if self._apply_queue:
+            return GLib.SOURCE_CONTINUE
+        if applied > 0:
+            self._apply_budget = APPLY_BATCH_SIZE - applied
+            return GLib.SOURCE_CONTINUE
+        self._apply_budget = APPLY_BATCH_SIZE
+        self._apply_source = 0
+        return GLib.SOURCE_REMOVE
+
     async def loadInto(self, item: GObject.Object, url: str, target: str, priority: bool = False,
                        max_width: int = 0, max_height: int = 0):
         try:
-            item.set_property(
-                target,
-                await self.getPaintable(url, priority, max_width=max_width, max_height=max_height),
-            )
+            texture = await self.getPaintable(url, priority, max_width=max_width, max_height=max_height)
+            if priority:
+                item.set_property(target, texture)
+            else:
+                self._enqueue_apply(item, target, texture)
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -219,4 +256,5 @@ class Images:
             self.users[key] = count
             return
         self.users.pop(key, None)
+        self._apply_queue.pop(key, None)
         item.set_property(target, None)
