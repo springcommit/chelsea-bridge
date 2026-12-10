@@ -72,6 +72,7 @@ class Hero(Gtk.Overlay):
     description_lines = GObject.Property(type=int, default=3)
     compact = GObject.Property(type=bool, default=False)
     show_people = GObject.Property(type=bool, default=False)
+    auto_load = GObject.Property(type=bool, default=True)
 
     __gsignals__ = {
         "play": (GObject.SignalFlags.RUN_FIRST, None, ()),
@@ -83,21 +84,33 @@ class Hero(Gtk.Overlay):
         super().__init__(**kwargs)
         self.images = Gio.Application.get_default().images
         self.tasks = []
+        self._loaded_urls = None
         self.set_measure_overlay(self.content, True)
-        self.connect("notify::model", lambda *args: self.load_images())
-        self.load_images()
+        self.connect("notify::model", self._on_model_changed)
+        if self.auto_load:
+            self.load_images()
+
+    def _on_model_changed(self, *args):
+        if self.auto_load:
+            self.load_images()
 
     def load_images(self):
+        model = self.model
+        urls = (model, model.background, model.logo) if model is not None else None
+        if urls == self._loaded_urls:
+            return
+        self._loaded_urls = urls
         previous = self.tasks
         self.tasks = []
-        if self.model is not None:
+        if model is not None:
             for url_property, target in (("background", "background_paintable"), ("logo", "logo_paintable")):
-                task = self.images.startThumbnail(self.model, url_property, target, priority=True)
-                self.tasks.append((self.model, target, task))
-        for model, target, task in previous:
-            self.images.stopThumbnail(model, task, target)
+                task = self.images.startThumbnail(model, url_property, target, priority=True)
+                self.tasks.append((model, target, task))
+        for prev_model, target, task in previous:
+            self.images.stopThumbnail(prev_model, task, target)
 
     def cancel(self):
+        self._loaded_urls = None
         for model, target, task in self.tasks:
             self.images.stopThumbnail(model, task, target)
         self.tasks = []
