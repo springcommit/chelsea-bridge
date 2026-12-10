@@ -138,9 +138,13 @@ class Jellyfin(Integration):
         self.next_up = []
         self.titles = None
         self.progress = None
+        self.loaded_models.clear()
         self.replace(self.library, [])
         self.catalog_revision += 1
         self.library_revision += 1
+
+    def _protected_model_ids(self) -> set:
+        return set(self.library_items.keys())
 
     async def start(self):
         await self.connect_profile()
