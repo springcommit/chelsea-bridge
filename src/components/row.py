@@ -31,7 +31,10 @@ class Row(Gtk.Box):
         self.stack.set_visible_child_name("loading")
 
     def set_items(self, items: list):
-        self.store.splice(0, self.store.get_n_items(), items)
+        if len(items) != self.store.get_n_items() or any(
+            existing != item for existing, item in zip(self.store, items)
+        ):
+            self.store.splice(0, self.store.get_n_items(), items)
         self.stack.set_visible_child_name("items" if items else "empty")
         self.set_visible(bool(items))
 
