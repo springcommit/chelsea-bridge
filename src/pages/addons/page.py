@@ -145,7 +145,7 @@ class AddonsPage(Adw.Bin):
     def on_bind(self, factory, list_item):
         row = list_item.get_child()
         row.model = list_item.get_item()
-        row.task = self.images.startThumbnail(row.model, "logo", "paintable")
+        row.task = self.images.startThumbnail(row.model, "logo", "paintable", max_width=128, max_height=128)
 
     @Gtk.Template.Callback()
     def on_unbind(self, factory, list_item):

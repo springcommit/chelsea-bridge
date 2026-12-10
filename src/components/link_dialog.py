@@ -75,7 +75,9 @@ class LinkDialog(Adw.Dialog):
         self.set_header(addon.name, addon.description)
         if addon.logo:
             addon.bind_property("paintable", self.image, "paintable", GObject.BindingFlags.SYNC_CREATE)
-            self.logo_task = self.app.images.startThumbnail(addon, "logo", "paintable")
+            self.logo_task = self.app.images.startThumbnail(
+                addon, "logo", "paintable", max_width=160, max_height=160,
+            )
         self.update_addon_action()
 
     def update_addon_action(self):

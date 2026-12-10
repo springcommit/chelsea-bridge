@@ -23,7 +23,9 @@ class EpisodeRow(Gtk.ListBoxRow):
     def do_map(self):
         Gtk.ListBoxRow.do_map(self)
         if not self.loaded:
-            self.task = self.images.startThumbnail(self.video, "thumbnail", "paintable")
+            self.task = self.images.startThumbnail(
+                self.video, "thumbnail", "paintable", max_height=THUMBNAIL_HEIGHT * 2,
+            )
             self.loaded = True
 
     def stop_thumbnail(self):
