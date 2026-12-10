@@ -118,6 +118,17 @@ template $ChelseaHero : Gtk.Overlay {
       }
 
       Gtk.Button {
+        visible: bind $panel_visible(template.compact, template.panel-label) as <bool>;
+        tooltip-text: bind template.panel-tooltip;
+        clicked => $on_panel_clicked();
+
+        child: Adw.ButtonContent {
+          icon-name: "view-list-symbolic";
+          label: bind template.panel-label;
+        };
+      }
+
+      Gtk.Button {
         visible: bind $library_visible(template.compact, template.model as <$ChelseaMeta>.id) as <bool>;
         tooltip-text: bind $library_tooltip(template.model as <$ChelseaMeta>.in_library) as <string>;
         clicked => $on_library_clicked();

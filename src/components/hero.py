@@ -68,6 +68,8 @@ class Hero(Gtk.Overlay):
 
     model = GObject.Property(type=models.Meta)
     play_label = GObject.Property(type=str, default=_("Play"))
+    panel_label = GObject.Property(type=str, default="")
+    panel_tooltip = GObject.Property(type=str, default="")
     min_height = GObject.Property(type=int, default=400)
     description_lines = GObject.Property(type=int, default=3)
     compact = GObject.Property(type=bool, default=False)
@@ -76,6 +78,7 @@ class Hero(Gtk.Overlay):
 
     __gsignals__ = {
         "play": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        "open-panel": (GObject.SignalFlags.RUN_FIRST, None, ()),
         "activated": (GObject.SignalFlags.RUN_FIRST, None, ()),
         "search-requested": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
     }
@@ -152,6 +155,14 @@ class Hero(Gtk.Overlay):
     @Gtk.Template.Callback()
     def on_play_clicked(self, button):
         self.emit("play")
+
+    @Gtk.Template.Callback()
+    def on_panel_clicked(self, button):
+        self.emit("open-panel")
+
+    @Gtk.Template.Callback()
+    def panel_visible(self, obj, compact, label):
+        return not compact and bool(label)
 
     def _integration(self, meta_id: str | None = None):
         if meta_id is None:

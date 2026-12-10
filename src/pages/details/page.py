@@ -36,6 +36,7 @@ class DetailsPage(Adw.NavigationPage):
     meta = GObject.Property(type=models.Meta)
     play_label = GObject.Property(type=str, default=_("Play"))
     panel_title = GObject.Property(type=str, default=_("Streams"))
+    panel_tooltip = GObject.Property(type=str, default=_("Browse available streams"))
 
     split_view = Gtk.Template.Child()
     panel = Gtk.Template.Child()
@@ -67,6 +68,7 @@ class DetailsPage(Adw.NavigationPage):
         self.scroller.get_vadjustment().connect("notify::page-size", self.on_page_size_changed)
         if self.integration.supports_fix_match or self.integration.supports_trash:
             self.add_title_actions()
+        self.update_panel()
         self.load()
 
     def on_page_size_changed(self, adjustment, pspec):
@@ -148,7 +150,7 @@ class DetailsPage(Adw.NavigationPage):
         self.panel.set_meta(self.meta, self.integration)
         if self.integration.supports_similar:
             self.integration.runInBackground(self.load_similar())
-        self.panel_title = _("Episodes") if self.meta.is_series else _("Streams")
+        self.update_panel()
         self.update_play_label()
         self.stack.set_visible_child_name("content")
         if self.play_when_loaded:
@@ -166,6 +168,14 @@ class DetailsPage(Adw.NavigationPage):
             return (regular[0] if regular else None), False
         return None, bool(item and item.time_offset > 0)
 
+    def update_panel(self):
+        if self.meta.is_series:
+            self.panel_title = _("Episodes")
+            self.panel_tooltip = _("Browse episodes")
+        else:
+            self.panel_title = _("Streams")
+            self.panel_tooltip = _("Browse available streams")
+
     def update_play_label(self):
         video, resume = self.resume_target()
         if video is not None:
@@ -173,6 +183,13 @@ class DetailsPage(Adw.NavigationPage):
             self.play_label = _("Resume {}").format(code) if resume else _("Play {}").format(code)
         else:
             self.play_label = _("Resume") if resume else _("Play")
+
+    @Gtk.Template.Callback()
+    def on_open_panel(self, hero):
+        opening = not self.split_view.get_show_sidebar()
+        if opening:
+            self.panel.show_episodes()
+        self.split_view.set_show_sidebar(opening)
 
     @Gtk.Template.Callback()
     def on_play(self, hero):

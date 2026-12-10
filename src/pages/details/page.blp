@@ -34,13 +34,6 @@ template $ChelseaDetailsPage : Adw.NavigationPage {
           visible: false;
           menu-model: title_menu;
         }
-
-        [end]
-        Gtk.ToggleButton panel_button {
-          icon-name: "view-list-symbolic";
-          tooltip-text: bind template.panel-title;
-          active: bind split_view.show-sidebar bidirectional;
-        }
       }
 
       content: Gtk.Stack stack {
@@ -85,11 +78,14 @@ template $ChelseaDetailsPage : Adw.NavigationPage {
               $ChelseaHero hero {
                 model: bind template.meta;
                 play-label: bind template.play-label;
+                panel-label: bind template.panel-title;
+                panel-tooltip: bind template.panel-tooltip;
                 min-height: 0;
                 description-lines: 5;
                 show-people: true;
                 vexpand: true;
                 play => $on_play();
+                open-panel => $on_open_panel();
                 search-requested => $on_search_requested();
               }
             };
