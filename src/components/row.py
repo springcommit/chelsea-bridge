@@ -27,6 +27,9 @@ class Row(Gtk.Box):
         self.list.set_factory(card_factory(get_meta))
         self.task = None
 
+    def set_placeholder(self):
+        self.stack.set_visible_child_name("placeholder")
+
     def set_loading(self):
         self.stack.set_visible_child_name("loading")
 

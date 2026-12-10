@@ -37,6 +37,14 @@ template $ChelseaRow : Gtk.Box {
     vhomogeneous: false;
 
     Gtk.StackPage {
+      name: "placeholder";
+
+      child: Adw.Bin {
+        height-request: 325;
+      };
+    }
+
+    Gtk.StackPage {
       name: "loading";
 
       child: Adw.Spinner {
@@ -75,7 +83,7 @@ template $ChelseaRow : Gtk.Box {
 
           halign: start;
           vexpand: true;
-          width-request: 10;
+          can-target: false;
         }
 
         [overlay]
@@ -86,7 +94,7 @@ template $ChelseaRow : Gtk.Box {
 
           halign: end;
           vexpand: true;
-          width-request: 10;
+          can-target: false;
         }
 
         child: Gtk.ScrolledWindow scroller {

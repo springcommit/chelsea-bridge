@@ -41,11 +41,13 @@
 }
 
 .row-overlay-right {
+  min-width: 11px;
   margin-right: -1px;
   background: linear-gradient(to left, var(--window-bg-color) 0%, rgb(from var(--window-bg-color) r g b / 0) 100%);
 }
 
 .row-overlay-left {
+  min-width: 11px;
   margin-left: -1px;
   background: linear-gradient(to right, var(--window-bg-color) 0%, rgb(from var(--window-bg-color) r g b / 0) 100%);
 }
