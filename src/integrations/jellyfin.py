@@ -2,6 +2,7 @@ import asyncio
 from datetime import datetime, timezone
 from gettext import gettext as _
 from pathlib import Path
+from urllib.parse import urlencode
 
 import httpx
 from gi.repository import Gio, GLib, GObject
@@ -156,12 +157,25 @@ class Jellyfin(Integration):
     async def post(self, path: str, body: dict):
         await self.send_request("POST", path, self.token, json=body)
 
-    def imageUrl(self, item: dict, kind: str) -> str:
+    def imageUrl(self, item: dict, kind: str, max_width: int = 0) -> str:
         if kind == "Backdrop":
-            found = bool(item.get("BackdropImageTags"))
+            tags = item.get("BackdropImageTags") or []
+            if not tags:
+                return ""
+            tag = tags[0]
         else:
-            found = kind in (item.get("ImageTags") or {})
-        return f"{self.url}/Items/{item['Id']}/Images/{kind}" if found else ""
+            tags = item.get("ImageTags") or {}
+            if kind not in tags:
+                return ""
+            tag = tags.get(kind)
+        params = {}
+        if max_width > 0:
+            params["maxWidth"] = max_width
+            params["quality"] = 85
+        if tag:
+            params["tag"] = tag
+        base = f"{self.url}/Items/{item['Id']}/Images/{kind}"
+        return f"{base}?{urlencode(params)}" if params else base
 
     def makeMeta(self, item: dict) -> models.Meta:
         meta_type = MEDIA_TYPES.get(item.get("Type"), "movie")
@@ -173,9 +187,9 @@ class Jellyfin(Integration):
             id=chelsea_id(item["Id"]),
             type=meta_type,
             name=clean_title(item.get("Name")),
-            poster=self.imageUrl(item, "Primary"),
-            background=self.imageUrl(item, "Backdrop"),
-            logo=self.imageUrl(item, "Logo"),
+            poster=self.imageUrl(item, "Primary", max_width=400),
+            background=self.imageUrl(item, "Backdrop", max_width=1920),
+            logo=self.imageUrl(item, "Logo", max_width=800),
             description=item.get("Overview") or "",
             release_info=str(item.get("ProductionYear") or ""),
             runtime=_("{} min").format(runtime // TICKS_PER_MINUTE) if runtime >= TICKS_PER_MINUTE else "",
@@ -226,7 +240,7 @@ class Jellyfin(Integration):
                 episode=episode.get("IndexNumber") or 0,
                 released=(episode.get("PremiereDate") or "")[:10],
                 overview=episode.get("Overview") or "",
-                thumbnail=self.imageUrl(episode, "Primary"),
+                thumbnail=self.imageUrl(episode, "Primary", max_width=400),
                 progress=min(1.0, (user_data.get("PlayedPercentage") or 0) / 100),
                 watched=bool(user_data.get("Played")),
             )
