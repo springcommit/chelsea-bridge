@@ -46,7 +46,9 @@ STREAM_TIMEOUT = 25
 META_HEDGE_DELAY = 1.5
 CATALOG_CACHE_TTL = 300
 CATALOG_CACHE_MAX = 64
-SNAPSHOT_DEBOUNCE_S = 0.25
+SNAPSHOT_DEBOUNCE_S = 2.0
+REVALIDATE_CONCURRENCY = 2
+REVALIDATE_DELAY_S = 0.75
 FETCH_CONNECTIONS = 16
 WATCHED_THRESHOLD = 0.9
 
@@ -151,6 +153,8 @@ class Stremio(Integration):
         self.snapshot_catalogs = {}
         self._snapshot_task = None
         self._snapshot_dirty = False
+        self._snapshot_deadline = 0.0
+        self._revalidate_limiter = asyncio.Semaphore(REVALIDATE_CONCURRENCY)
         self.http = create_async_client(
             headers=HEADERS,
             timeout=httpx.Timeout(API_TIMEOUT, pool=None),
@@ -168,11 +172,11 @@ class Stremio(Integration):
 
     def _build_snapshot(self) -> dict:
         addons = [
-            [transport_url, copy.deepcopy(manifest), copy.deepcopy(flags)]
+            [transport_url, manifest, flags]
             for transport_url, manifest, flags in (self.last_addons or [])
         ]
         library = [
-            copy.deepcopy(item.raw)
+            item.raw
             for item in self.library_items.values()
             if isinstance(item.raw, dict) and item.raw.get("_id")
         ]
@@ -180,7 +184,7 @@ class Stremio(Integration):
         catalogs = {
             key: {
                 "saved_at": float(entry.get("saved_at") or now_ts),
-                "metas": copy.deepcopy(entry.get("metas") or []),
+                "metas": list(entry.get("metas") or ()),
             }
             for key, entry in list(self.snapshot_catalogs.items())[:StartupCache.MAX_CATALOGS]
         }
@@ -196,6 +200,7 @@ class Stremio(Integration):
         if not self.profile:
             return
         self._snapshot_dirty = True
+        self._snapshot_deadline = time.monotonic() + SNAPSHOT_DEBOUNCE_S
         if self._snapshot_task is not None and not self._snapshot_task.done():
             return
         try:
@@ -207,9 +212,10 @@ class Stremio(Integration):
     async def _flush_snapshot_save(self):
         try:
             while self._snapshot_dirty:
-                await asyncio.sleep(SNAPSHOT_DEBOUNCE_S)
-                if not self._snapshot_dirty:
-                    break
+                remaining = self._snapshot_deadline - time.monotonic()
+                if remaining > 0:
+                    await asyncio.sleep(remaining)
+                    continue
                 self._snapshot_dirty = False
                 profile = self.profile
                 if not profile:
@@ -397,7 +403,10 @@ class Stremio(Integration):
         except httpx.HTTPError as error:
             raise ServerUnreachable(_("Could not reach Stremio: {}").format(error)) from error
         try:
-            data = response.json()
+            if len(response.content) > 65536:
+                data = await asyncio.to_thread(response.json)
+            else:
+                data = response.json()
         except ValueError as error:
             raise IntegrationError(_("Stremio sent an invalid response")) from error
         if data.get("error"):
@@ -736,10 +745,23 @@ class Stremio(Integration):
         while len(self.catalog_cache) > CATALOG_CACHE_MAX:
             self.catalog_cache.popitem(last=False)
 
-    async def _revalidate_catalog(self, catalog: models.Catalog):
+    @staticmethod
+    def _catalog_signature(metas: list[models.Meta]) -> list[tuple]:
+        return [
+            (meta.id, meta.name, meta.poster, meta.background, meta.logo, meta.description)
+            for meta in metas[:StartupCache.MAX_CATALOG_METAS]
+        ]
+
+    async def _revalidate_catalog(self, catalog: models.Catalog, previous_signature: list[tuple]):
         profile = self.profile
         try:
-            metas = await self.fetchCatalog(catalog)
+            await asyncio.sleep(REVALIDATE_DELAY_S)
+            if self.profile is not profile:
+                return
+            async with self._revalidate_limiter:
+                if self.profile is not profile:
+                    return
+                metas = await self.fetchCatalog(catalog)
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -748,7 +770,8 @@ class Stremio(Integration):
         if self.profile is not profile:
             return
         self._store_catalog_cache(('catalog', catalog.key, 0, ""), metas)
-        self.emit("catalog-updated", catalog.key)
+        if self._catalog_signature(metas) != previous_signature:
+            self.emit("catalog-updated", catalog.key)
 
     async def fetchCatalog(self, catalog: models.Catalog, **extra) -> list[models.Meta]:
         profile = self.profile
@@ -767,7 +790,10 @@ class Stremio(Integration):
         ):
             self.snapshot_catalogs[catalog.key] = {
                 "saved_at": time.time(),
-                "metas": raw_items[:StartupCache.MAX_CATALOG_METAS],
+                "metas": [
+                    StartupCache.trim_catalog_meta(item, catalog.type)
+                    for item in raw_items[:StartupCache.MAX_CATALOG_METAS]
+                ],
             }
             self._schedule_snapshot_save()
         return metas
@@ -792,7 +818,7 @@ class Stremio(Integration):
                 if isinstance(item, dict) and item.get("id")
             ]
             self._store_catalog_cache(key, metas)
-            self.runInBackground(self._revalidate_catalog(catalog))
+            self.runInBackground(self._revalidate_catalog(catalog, self._catalog_signature(metas)))
             return list(metas)
 
         async def fetch():
