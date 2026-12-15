@@ -8,6 +8,7 @@ integration_sources = [
   'jellyfin_server.py',
   'models.py',
   'nuvio.py',
+  'startup_cache.py',
   'stremio.py',
 ]
 

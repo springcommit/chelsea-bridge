@@ -31,6 +31,10 @@ class Integration(GObject.Object):
     addons_revision = GObject.Property(type=int, default=0)
     catalog_revision = GObject.Property(type=int, default=0)
 
+    __gsignals__ = {
+        "catalog-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+    }
+
     supports_library = False
     supports_see_all = True
     supports_similar = False
