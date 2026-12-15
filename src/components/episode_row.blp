@@ -1,108 +1,104 @@
 using Gtk 4.0;
 using Adw 1;
 
-template $ChelseaEpisodeRow : Gtk.ListBoxRow {
-  activatable: true;
+template $ChelseaEpisodeRow : Gtk.Box {
+  spacing: 12;
+  margin-top: 6;
+  margin-bottom: 6;
+  margin-start: 0;
+  margin-end: 0;
+  opacity: bind $row_opacity(template.video as <$ChelseaVideo>.watched) as <float>;
 
-  child: Gtk.Box {
-    spacing: 12;
-    margin-top: 6;
-    margin-bottom: 6;
-    margin-start: 0;
-    margin-end: 0;
-    opacity: bind $row_opacity(template.video as <$ChelseaVideo>.watched) as <float>;
+  Gtk.Overlay {
+    styles [
+      "r5",
+      "poster"
+    ]
 
-    Gtk.Overlay {
+    overflow: hidden;
+    valign: start;
+
+    child: Adw.Bin {
+      width-request: bind $thumbnail_width(template.video as <$ChelseaVideo>.paintable) as <int>;
+      height-request: 90;
+    };
+
+    [overlay]
+    Gtk.Stack {
+      transition-type: crossfade;
+      visible-child-name: bind $image_page(template.video as <$ChelseaVideo>.paintable) as <string>;
+
+      Gtk.StackPage {
+        name: "empty";
+        child: Adw.Bin {};
+      }
+
+      Gtk.StackPage {
+        name: "image";
+
+        child: Gtk.Picture {
+          paintable: bind template.video as <$ChelseaVideo>.paintable;
+          content-fit: cover;
+        };
+      }
+    }
+
+    [overlay]
+    Gtk.ProgressBar {
       styles [
-        "r5",
-        "poster"
+        "white-progress"
       ]
 
-      overflow: hidden;
-      valign: start;
-
-      child: Adw.Bin {
-        width-request: bind $thumbnail_width(template.video as <$ChelseaVideo>.paintable) as <int>;
-        height-request: 90;
-      };
-
-      [overlay]
-      Gtk.Stack {
-        transition-type: crossfade;
-        visible-child-name: bind $image_page(template.video as <$ChelseaVideo>.paintable) as <string>;
-
-        Gtk.StackPage {
-          name: "empty";
-          child: Adw.Bin {};
-        }
-
-        Gtk.StackPage {
-          name: "image";
-
-          child: Gtk.Picture {
-            paintable: bind template.video as <$ChelseaVideo>.paintable;
-            content-fit: cover;
-          };
-        }
-      }
-
-      [overlay]
-      Gtk.ProgressBar {
-        styles [
-          "white-progress"
-        ]
-
-        valign: end;
-        margin-start: 6;
-        margin-end: 6;
-        margin-bottom: 6;
-        fraction: bind template.video as <$ChelseaVideo>.progress;
-        visible: bind $has_progress(template.video as <$ChelseaVideo>.progress) as <bool>;
-      }
+      valign: end;
+      margin-start: 6;
+      margin-end: 6;
+      margin-bottom: 6;
+      fraction: bind template.video as <$ChelseaVideo>.progress;
+      visible: bind $has_progress(template.video as <$ChelseaVideo>.progress) as <bool>;
     }
+  }
 
-    Gtk.Box {
-      orientation: vertical;
+  Gtk.Box {
+    orientation: vertical;
+    hexpand: true;
+    valign: fill;
+    vexpand: true;
+    spacing: 2;
+
+    Gtk.Label {
       hexpand: true;
-      valign: fill;
-      vexpand: true;
-      spacing: 2;
-
-      Gtk.Label {
-        hexpand: true;
-        xalign: 0;
-        ellipsize: end;
-        has-tooltip: true;
-        query-tooltip => $on_query_tooltip();
-        label: bind $title_text(template.video as <$ChelseaVideo>.episode, template.video as <$ChelseaVideo>.title) as <string>;
-      }
-
-      Gtk.Label {
-        styles [
-          "dimmed"
-        ]
-
-        label: bind $overview_text(template.video as <$ChelseaVideo>.overview) as <string>;
-        visible: bind $has_text(template.video as <$ChelseaVideo>.overview) as <bool>;
-        xalign: 0;
-        wrap: true;
-        wrap-mode: word_char;
-        lines: 2;
-        ellipsize: end;
-        has-tooltip: true;
-        query-tooltip => $on_query_tooltip();
-      }
-
-      Gtk.Label {
-        styles [
-          "dimmed",
-          "caption"
-        ]
-        xalign: 1;
-        valign: end;
-        vexpand: true;
-        label: bind $date_text(template.video as <$ChelseaVideo>.released) as <string>;
-      }
+      xalign: 0;
+      ellipsize: end;
+      has-tooltip: true;
+      query-tooltip => $on_query_tooltip();
+      label: bind $title_text(template.video as <$ChelseaVideo>.episode, template.video as <$ChelseaVideo>.title) as <string>;
     }
-  };
+
+    Gtk.Label {
+      styles [
+        "dimmed"
+      ]
+
+      label: bind $overview_text(template.video as <$ChelseaVideo>.overview) as <string>;
+      visible: bind $has_text(template.video as <$ChelseaVideo>.overview) as <bool>;
+      xalign: 0;
+      wrap: true;
+      wrap-mode: word_char;
+      lines: 2;
+      ellipsize: end;
+      has-tooltip: true;
+      query-tooltip => $on_query_tooltip();
+    }
+
+    Gtk.Label {
+      styles [
+        "dimmed",
+        "caption"
+      ]
+      xalign: 1;
+      valign: end;
+      vexpand: true;
+      label: bind $date_text(template.video as <$ChelseaVideo>.released) as <string>;
+    }
+  }
 }
