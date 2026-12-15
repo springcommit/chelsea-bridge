@@ -369,15 +369,8 @@ class HomePage(Adw.Bin):
             return
         self.waiting_rows = [(waiting, items) for waiting, items in self.waiting_rows if waiting is not row]
         row.loaded = True
-        row.set_items(metas[:ROW_LIMIT])
-        if row.catalog.key == self.featured_key:
-            new_featured = [meta for meta in metas if meta.description][:CAROUSEL_SIZE]
-            current_ids = [
-                self.carousel.get_nth_page(i).model.id
-                for i in range(self.carousel.get_n_pages())
-            ]
-            if [meta.id for meta in new_featured] != current_ids:
-                self.sync_carousel(metas)
+        self.waiting_rows.append((row, metas))
+        self._schedule_show_next_row()
 
     async def load_row(self, row):
         try:
@@ -426,7 +419,13 @@ class HomePage(Adw.Bin):
         if row in self.rows:
             row.set_items(metas[:ROW_LIMIT])
             if row.catalog.key == self.featured_key:
-                self.sync_carousel(metas)
+                new_featured = [meta for meta in metas if meta.description][:CAROUSEL_SIZE]
+                current_ids = [
+                    self.carousel.get_nth_page(i).model.id
+                    for i in range(self.carousel.get_n_pages())
+                ]
+                if [meta.id for meta in new_featured] != current_ids:
+                    self.sync_carousel(metas)
         if self.waiting_rows:
             self._schedule_show_next_row(delayed=True)
         else:
