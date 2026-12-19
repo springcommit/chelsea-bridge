@@ -1070,3 +1070,28 @@ class Stremio(Integration):
         video = self.getModel('Video', video_id)
         if video is not None:
             video.update_data(progress=0.0 if finished else position / duration, watched=finished or video.watched)
+
+    async def removeFromWatched(self, meta: models.Meta):
+        existing = self.library_items.get(meta.id)
+        if existing is None:
+            meta.update_data(progress=0.0)
+            return
+        previous_video_id = existing.video_id
+        raw = self.libraryRaw(meta)
+        if raw.get("removed"):
+            raw["temp"] = False
+        state = raw.setdefault("state", {})
+        state["lastWatched"] = None
+        state["timeOffset"] = 0
+        state["duration"] = 0
+        state["video_id"] = None
+        state["flaggedWatched"] = 0
+        state["timesWatched"] = 0
+        state["watched"] = None
+        if previous_video_id:
+            video = self.getModel('Video', previous_video_id)
+            if video is not None:
+                video.update_data(progress=0.0, watched=False)
+        for video in meta.videos:
+            video.update_data(progress=0.0, watched=False)
+        await self.putLibraryItem(raw)

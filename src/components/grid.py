@@ -21,10 +21,16 @@ class Grid(Adw.BreakpointBin):
         self.get_meta = same
         self.model = None
 
-    def bind_model(self, model, get_meta=same):
+    def bind_model(self, model, get_meta=same, on_remove=None, can_remove=None, remove_tooltip: str = ""):
         self.get_meta = get_meta
         self.model = model
-        self.grid.set_factory(card_factory(get_meta, poster_width=GRID_POSTER_WIDTH))
+        self.grid.set_factory(card_factory(
+            get_meta,
+            poster_width=GRID_POSTER_WIDTH,
+            on_remove=on_remove,
+            can_remove=can_remove,
+            remove_tooltip=remove_tooltip,
+        ))
         self.grid.set_model(Gtk.NoSelection(model=model))
 
     def scroll_to_top(self):

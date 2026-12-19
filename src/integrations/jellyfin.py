@@ -495,3 +495,38 @@ class Jellyfin(Integration):
         if video is not None:
             video.update_data(progress=0.0 if watched or duration <= 0 else position / duration,
                               watched=watched or video.watched)
+
+    async def removeFromWatched(self, meta: models.Meta):
+        item = self.library_items.get(meta.id)
+        previous_video_id = item.video_id if item is not None else ""
+        had_progress = bool(item and item.time_offset > 0)
+        if self.token:
+            if previous_video_id and had_progress:
+                await self.post(f"/UserItems/{server_id(previous_video_id)}/UserData", {
+                    "PlaybackPositionTicks": 0,
+                    "Played": False,
+                })
+            await self.send_request(
+                "DELETE",
+                f"/UserPlayedItems/{server_id(meta.id)}",
+                self.token,
+                params={"userId": self.user_id},
+            )
+            if meta.type == "movie" and had_progress:
+                await self.post(f"/UserItems/{server_id(meta.id)}/UserData", {
+                    "PlaybackPositionTicks": 0,
+                    "Played": False,
+                })
+        if item is not None:
+            item.update_data(video_id="", time_offset=0, duration=0, last_watched="")
+            item.meta.update_data(progress=0.0)
+        meta.update_data(progress=0.0)
+        self.next_up = [entry for entry in self.next_up if entry.id != meta.id]
+        if previous_video_id:
+            video = self.getModel("Video", previous_video_id)
+            if video is not None:
+                video.update_data(progress=0.0, watched=False)
+        for video in meta.videos:
+            video.update_data(progress=0.0, watched=False)
+        self.progress = None
+        self.library_revision += 1

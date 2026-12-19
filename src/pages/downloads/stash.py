@@ -1,4 +1,5 @@
 import asyncio
+from gettext import gettext as _
 
 from gi.repository import Adw, Gio, Gtk
 
@@ -22,7 +23,12 @@ class StashPage(Adw.Bin):
         self.jellyfin = Gio.Application.get_default().jellyfin
         self.filters = copy_filters(DEFAULT_FILTERS)
         self.store = Gio.ListStore(item_type=models.Meta)
-        self.grid.bind_model(self.store)
+        self.grid.bind_model(
+            self.store,
+            on_remove=self.on_remove_watched,
+            can_remove=lambda item: self.filters["watched"] == "IsPlayed",
+            remove_tooltip=_("Remove from Watched"),
+        )
         self.task = None
         self.exhausted = False
         self._dirty = True
@@ -112,6 +118,13 @@ class StashPage(Adw.Bin):
     def on_filters_applied(self, dialog, filters):
         self.filters = filters
         self.reload()
+
+    def on_remove_watched(self, meta: models.Meta):
+        found, position = self.store.find(meta)
+        if found:
+            self.store.remove(position)
+            self.update_state()
+        self.jellyfin.runInBackground(self.jellyfin.removeFromWatched(meta))
 
     @Gtk.Template.Callback()
     def on_search_changed(self, entry):

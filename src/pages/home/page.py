@@ -38,9 +38,20 @@ class HomePage(Adw.Bin):
         app = Gio.Application.get_default()
         self.media = app.media
         self.images = app.images
-        self.continue_row = Row(_("Continue Watching"), get_meta=lambda item: item.meta,
-                                item_type=models.LibraryItem)
-        self.next_up_row = Row(_("Next Up"), get_meta=lambda item: item.meta, item_type=models.LibraryItem)
+        self.continue_row = Row(
+            _("Continue Watching"),
+            get_meta=lambda item: item.meta,
+            item_type=models.LibraryItem,
+            on_remove=self.on_remove_watched,
+            remove_tooltip=_("Remove from Continue Watching"),
+        )
+        self.next_up_row = Row(
+            _("Next Up"),
+            get_meta=lambda item: item.meta,
+            item_type=models.LibraryItem,
+            on_remove=self.on_remove_watched,
+            remove_tooltip=_("Remove from Next Up"),
+        )
         self.rows_box.append(self.continue_row)
         self.rows_box.append(self.next_up_row)
         self.rows = []
@@ -80,6 +91,10 @@ class HomePage(Adw.Bin):
         self.next_up_row.set_visible(bool(next_up))
         self.continue_row.set_visible(bool(items))
         self.update_page()
+
+    def on_remove_watched(self, item: models.LibraryItem):
+        if item.meta is not None:
+            self.media.remove_from_watched(item.meta)
 
     def update_page(self):
         if not self.media.primary.ready:

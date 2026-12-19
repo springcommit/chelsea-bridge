@@ -48,6 +48,20 @@ class MediaHub(GObject.Object):
             items.extend(source.nextUp())
         return items
 
+    def remove_from_watched(self, meta: models.Meta):
+        owner = self.for_meta(meta.id)
+        owner.runInBackground(owner.removeFromWatched(meta))
+        match_key = meta.imdb_id or meta.id
+        if not match_key:
+            return
+        for source in self.sources:
+            if source is owner:
+                continue
+            for item in source.continueWatching() + source.nextUp():
+                if (item.imdb_id or item.id) == match_key and item.meta is not None:
+                    source.runInBackground(source.removeFromWatched(item.meta))
+                    break
+
     def board_catalogs(self) -> list[models.Catalog]:
         return [catalog for source in self.sources for catalog in source.boardCatalogs()]
 

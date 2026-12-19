@@ -9,6 +9,15 @@ APPROX_CARD_WIDTH = 190
 HSCROLL_PREFETCH_PX = 600
 
 
+def _single_removed_index(old: list, new: list) -> int | None:
+    if len(new) != len(old) - 1:
+        return None
+    for index, item in enumerate(old):
+        if index == len(new) or item != new[index]:
+            return index if old[index + 1:] == new[index:] else None
+    return None
+
+
 @Gtk.Template(resource_path='/io/github/riyaniii/Chelsea/components/row.ui')
 class Row(Gtk.Box):
     __gtype_name__ = "ChelseaRow"
@@ -25,13 +34,21 @@ class Row(Gtk.Box):
         "see-all": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
-    def __init__(self, title: str = "", get_meta=same, item_type=models.Meta, **kwargs):
+    def __init__(
+        self,
+        title: str = "",
+        get_meta=same,
+        item_type=models.Meta,
+        on_remove=None,
+        remove_tooltip: str = "",
+        **kwargs,
+    ):
         super().__init__(title=title, **kwargs)
         self.get_meta = get_meta
         self._all_items = []
         self.store = Gio.ListStore(item_type=item_type)
         self.list.set_model(Gtk.NoSelection(model=self.store))
-        self.list.set_factory(card_factory(get_meta))
+        self.list.set_factory(card_factory(get_meta, on_remove=on_remove, remove_tooltip=remove_tooltip))
         self.task = None
         hadj = self.scroller.get_hadjustment()
         hadj.connect("value-changed", lambda *args: self._maybe_load_more())
@@ -74,9 +91,15 @@ class Row(Gtk.Box):
         if len(items) != len(self._all_items) or any(
             existing != item for existing, item in zip(self._all_items, items)
         ):
+            removed_index = _single_removed_index(self._all_items, items)
             self._all_items = list(items)
-            initial = min(len(self._all_items), self._target_visible_cards())
-            self.store.splice(0, self.store.get_n_items(), self._all_items[:initial])
+            if removed_index is not None:
+                if removed_index < self.store.get_n_items():
+                    self.store.remove(removed_index)
+                self._maybe_load_more()
+            else:
+                initial = min(len(self._all_items), self._target_visible_cards())
+                self.store.splice(0, self.store.get_n_items(), self._all_items[:initial])
         self.stack.set_visible_child_name("items" if items else "empty")
         self.set_visible(bool(items))
 

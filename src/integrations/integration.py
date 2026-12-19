@@ -166,6 +166,9 @@ class Integration(GObject.Object):
     async def saveProgress(self, meta: models.Meta, video_id: str, position: float, duration: float):
         raise NotImplementedError
 
+    async def removeFromWatched(self, meta: models.Meta):
+        raise NotImplementedError
+
     def continueWatching(self) -> list[models.LibraryItem]:
         items = [item for item in self.library if item.in_progress]
         items.sort(key=lambda item: item.last_watched, reverse=True)

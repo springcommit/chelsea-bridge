@@ -60,6 +60,30 @@ template $ChelseaCard : Gtk.Box {
         fraction: bind template.model as <$ChelseaMeta>.progress;
         visible: bind $has_progress(template.model as <$ChelseaMeta>.progress) as <bool>;
       }
+
+      [overlay]
+      Gtk.Revealer remove_revealer {
+        transition-type: crossfade;
+        transition-duration: 150;
+        halign: end;
+        valign: start;
+        margin-top: 6;
+        margin-end: 6;
+        visible: bind template.removable;
+        can-target: false;
+
+        child: Gtk.Button remove_button {
+          styles [
+            "circular",
+            "osd",
+            "card-remove"
+          ]
+
+          icon-name: "window-close-symbolic";
+          tooltip-text: bind template.remove-tooltip;
+          clicked => $on_remove_clicked();
+        };
+      }
     };
   }
 
