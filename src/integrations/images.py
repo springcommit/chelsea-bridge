@@ -22,8 +22,8 @@ IMAGE_RETRIES = 1
 IMAGE_TTL = 30 * 24 * 60 * 60
 CACHE_SIZE_LIMIT = 500 * 1024 * 1024
 TEXTURE_CACHE_BYTES = 128 * 1024 * 1024
-APPLY_BATCH_SIZE = 4
-APPLY_INTERVAL_MS = 20
+APPLY_BATCH_SIZE = 2
+APPLY_INTERVAL_MS = 16
 FAILED_URL_LIMIT = 1000
 
 
@@ -83,7 +83,11 @@ class Images:
                 self._apply_source = 0
         elif self._apply_queue and not self._apply_source and not self._closed:
             self._apply_budget = APPLY_BATCH_SIZE
-            self._apply_source = GLib.timeout_add(APPLY_INTERVAL_MS, self._flush_apply_queue)
+            self._apply_source = GLib.timeout_add(
+                APPLY_INTERVAL_MS,
+                self._flush_apply_queue,
+                priority=GLib.PRIORITY_DEFAULT_IDLE,
+            )
 
     def shared(self, key, factory):
         return shared_task(self.pending, key, factory)
@@ -221,7 +225,11 @@ class Images:
         else:
             self._apply_queue[(item, target)] = texture
         if not self._apply_source:
-            self._apply_source = GLib.timeout_add(APPLY_INTERVAL_MS, self._flush_apply_queue)
+            self._apply_source = GLib.timeout_add(
+                APPLY_INTERVAL_MS,
+                self._flush_apply_queue,
+                priority=GLib.PRIORITY_DEFAULT_IDLE,
+            )
 
     def _flush_apply_queue(self):
         if self._scroll_paused or self._closed:
@@ -266,9 +274,12 @@ class Images:
         if cached is not None:
             item.set_property(target, cached)
             return None
-        return asyncio.create_task(
+        task = asyncio.create_task(
             self.loadInto(item, url, target, priority, max_width=max_width, max_height=max_height)
         )
+        if not priority and hasattr(task, "set_priority"):
+            task.set_priority(GLib.PRIORITY_DEFAULT_IDLE)
+        return task
 
     def startThumbnail(self, item: GObject.Object, url_property: str = "poster", target: str = "paintable",
                        priority: bool = False, max_width: int = 0, max_height: int = 0):

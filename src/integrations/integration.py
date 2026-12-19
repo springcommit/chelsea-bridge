@@ -1,7 +1,7 @@
 import asyncio
 from collections import OrderedDict
 
-from gi.repository import Gio, GObject
+from gi.repository import Gio, GLib, GObject
 
 from ..core.async_utils import shared_task
 from . import models
@@ -51,6 +51,8 @@ class Integration(GObject.Object):
 
     def runInBackground(self, job):
         task = asyncio.create_task(job)
+        if hasattr(task, "set_priority"):
+            task.set_priority(GLib.PRIORITY_DEFAULT_IDLE)
         self.background.add(task)
         task.add_done_callback(self.finishBackgroundTask)
         return task

@@ -174,11 +174,18 @@ class HomePage(Adw.Bin):
         row.requested = True
         if not row.loaded:
             row.set_loading()
-        row.task = asyncio.create_task(self.load_row(row))
+        task = asyncio.create_task(self.load_row(row))
+        if hasattr(task, "set_priority"):
+            task.set_priority(GLib.PRIORITY_DEFAULT_IDLE)
+        row.task = task
 
     def _queue_visible_rows(self):
         if not self._visible_rows_source:
-            self._visible_rows_source = GLib.timeout_add(0, self._schedule_visible_rows)
+            self._visible_rows_source = GLib.timeout_add(
+                0,
+                self._schedule_visible_rows,
+                priority=GLib.PRIORITY_DEFAULT_IDLE,
+            )
 
     def _schedule_visible_rows(self):
         self._visible_rows_source = 0
@@ -237,11 +244,19 @@ class HomePage(Adw.Bin):
             self.images.set_scroll_paused(True)
         if self._scroll_settle_source:
             GLib.source_remove(self._scroll_settle_source)
-        self._scroll_settle_source = GLib.timeout_add(SCROLL_SETTLE_MS, self._on_scroll_settled)
+        self._scroll_settle_source = GLib.timeout_add(
+            SCROLL_SETTLE_MS,
+            self._on_scroll_settled,
+            priority=GLib.PRIORITY_DEFAULT_IDLE,
+        )
 
         self._update_culling()
         if not self._fast_scrolling and not self._scroll_scan_source:
-            self._scroll_scan_source = GLib.timeout_add(SCROLL_SCAN_MS, self._on_scroll_scan)
+            self._scroll_scan_source = GLib.timeout_add(
+                SCROLL_SCAN_MS,
+                self._on_scroll_scan,
+                priority=GLib.PRIORITY_DEFAULT_IDLE,
+            )
 
     def _on_scroll_scan(self):
         self._scroll_scan_source = 0
@@ -352,7 +367,10 @@ class HomePage(Adw.Bin):
             return
         if row.revalidate_task is not None and not row.revalidate_task.done():
             row.revalidate_task.cancel()
-        row.revalidate_task = asyncio.create_task(self._refresh_revalidated_row(row))
+        task = asyncio.create_task(self._refresh_revalidated_row(row))
+        if hasattr(task, "set_priority"):
+            task.set_priority(GLib.PRIORITY_DEFAULT_IDLE)
+        row.revalidate_task = task
 
     async def _refresh_revalidated_row(self, row):
         try:
@@ -402,7 +420,11 @@ class HomePage(Adw.Bin):
         if not self.waiting_rows or self._show_row_source or self._scrolling or not self.get_mapped():
             return
         delay = ROW_SHOW_INTERVAL_MS if delayed else 0
-        self._show_row_source = GLib.timeout_add(delay, self.show_next_row)
+        self._show_row_source = GLib.timeout_add(
+            delay,
+            self.show_next_row,
+            priority=GLib.PRIORITY_DEFAULT_IDLE,
+        )
 
     def show_next_row(self):
         self._show_row_source = 0
