@@ -49,7 +49,7 @@ class Downloads(GObject.Object):
         self._save_task = None
         self._save_dirty = False
         self._pending_payload = None
-        self.http = create_async_client(headers=HEADERS, timeout=httpx.Timeout(30, read=None))
+        self.http = create_async_client(background=False, headers=HEADERS, timeout=httpx.Timeout(30, read=None))
         self.load_history()
 
     def history_path(self) -> Path:

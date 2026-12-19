@@ -14,7 +14,7 @@ from gi.repository import Gdk, GdkPixbuf, GLib, GObject
 
 from ..core.async_utils import shared_task
 from ..core.constants import HEADERS
-from ..core.http import HTTP2_AVAILABLE, close_client, create_async_client
+from ..core.http import close_client, create_async_client
 
 FETCH_CONNECTIONS = 8
 IMAGE_TIMEOUT = 15
@@ -30,15 +30,11 @@ FAILED_URL_LIMIT = 1000
 class Images:
 
     def __init__(self, cache_name: str = "chelsea"):
-        transport = httpx.AsyncHTTPTransport(
-            retries=IMAGE_RETRIES,
-            http2=HTTP2_AVAILABLE,
-            limits=httpx.Limits(max_connections=FETCH_CONNECTIONS),
-        )
         self.http = create_async_client(
             headers=HEADERS,
-            transport=transport,
+            retries=IMAGE_RETRIES,
             timeout=httpx.Timeout(IMAGE_TIMEOUT, pool=None),
+            limits=httpx.Limits(max_connections=FETCH_CONNECTIONS),
         )
         self.priority_http = create_async_client(
             headers=HEADERS,
