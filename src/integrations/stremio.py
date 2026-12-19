@@ -403,7 +403,7 @@ class Stremio(Integration):
         except httpx.HTTPError as error:
             raise ServerUnreachable(_("Could not reach Stremio: {}").format(error)) from error
         try:
-            if len(response.content) > 65536:
+            if len(response.content) > 16384:
                 data = await asyncio.to_thread(response.json)
             else:
                 data = response.json()
@@ -430,7 +430,7 @@ class Stremio(Integration):
     async def fetchJson(self, url: str, timeout: float = ADDON_TIMEOUT) -> dict:
         response = await self.http.get(url, timeout=timeout)
         response.raise_for_status()
-        if len(response.content) > 65536:
+        if len(response.content) > 16384:
             return await asyncio.to_thread(response.json)
         return response.json()
 
